@@ -2,6 +2,7 @@
 -- Migration: add missing columns
 -- Run this in Supabase SQL Editor:
 --   https://supabase.com/dashboard/project/irtjmdcwfdmigwyedeiu/sql
+--
 -- ============================================================
 
 -- â”€â”€ patients: contact number â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
