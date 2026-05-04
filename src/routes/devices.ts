@@ -25,6 +25,7 @@ function formatDevice(d: DeviceWithAssignment) {
     status: d.connectionStatus,
     firmware: d.firmwareVersion ?? null,
     assignedPatientId: activeAssignment?.patientId?.toString() ?? null,
+    assignedPatient:   activeAssignment?.patientId?.toString() ?? null,
   };
 }
 

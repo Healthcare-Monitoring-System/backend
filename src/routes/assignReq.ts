@@ -13,7 +13,7 @@ const CreateSchema = z.object({
 });
 
 const UpdateSchema = z.object({
-  status:    z.enum(['approved', 'rejected']),
+  status:    z.enum(['pending', 'approved', 'rejected']),
   decidedAt: z.string().optional(),
 });
 

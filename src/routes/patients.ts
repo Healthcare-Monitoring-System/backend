@@ -71,9 +71,14 @@ async function fetchPatients(where?: object) {
 }
 
 // ── GET /patients ────────────────────────────────────────────────────────────
-router.get('/', async (_req: Request, res: Response, next: NextFunction) => {
+// Optional query param: ?doctorId=<bigint>  → only patients on that doctor's care team
+router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const patients = await fetchPatients();
+    const { doctorId } = req.query as { doctorId?: string };
+    const where = doctorId
+      ? { careTeam: { some: { doctorId: BigInt(doctorId) } } }
+      : undefined;
+    const patients = await fetchPatients(where);
     res.json(patients.map(formatPatient));
   } catch (err) {
     next(err);

@@ -58,15 +58,22 @@ router.post('/login', async (req: Request, res: Response, next: NextFunction) =>
 
     const token = `mock-jwt-${user.role}-${Date.now()}`;
 
+    // Mark user online
+    await prisma.user.update({ where: { id: user.id }, data: { isOnline: true } }).catch(() => {});
+
     res.json({
       user: {
-        id:       user.id.toString(),
-        name:     `${user.firstName} ${user.lastName}`,
-        email:    normalised,
-        role:     user.role,
-        avatar:   user.avatarUrl ?? undefined,
+        id:         user.id.toString(),
+        name:       `${user.firstName} ${user.lastName}`,
+        firstName:  user.firstName,
+        lastName:   user.lastName,
+        email:      normalised,
+        role:       user.role,
+        avatar:     user.avatarUrl ?? undefined,
         domainId,
         organizationId: user.organizationId?.toString() ?? undefined,
+        contactNo:  user.contactNo ?? null,
+        birthDay:   user.birthDay?.toISOString().split('T')[0] ?? null,
       },
       token,
     });
@@ -76,7 +83,16 @@ router.post('/login', async (req: Request, res: Response, next: NextFunction) =>
 });
 
 // ── POST /auth/logout ───────────────────────────────────────────────────────
-router.post('/logout', (_req: Request, res: Response) => {
+router.post('/logout', async (req: Request, res: Response) => {
+  try {
+    const { email } = req.body as { email?: string };
+    if (email) {
+      await prisma.user.update({
+        where: { email: email.toLowerCase() },
+        data: { isOnline: false },
+      }).catch(() => {});
+    }
+  } catch { /* ignore */ }
   res.json({ ok: true });
 });
 
