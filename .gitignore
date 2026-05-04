@@ -1,24 +1,36 @@
-node_modules/*
+# dependencies
+node_modules/
 
-.env*
+# environment variables
+.env
+.env.*
+!.env.example
+
+# TypeScript build output
+dist/
+build/
+*.tsbuildinfo
 
 # npm
-node_modules
 package-lock.json
 npm-shrinkwrap.json
+
+# logs
 *.log
-*.gz
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
 
 # Yarn
-yarn-error.log
 yarn.lock
 
-# Coveralls
-.nyc_output
-coverage
+# OS
+.DS_Store
+Thumbs.db
 
-# Benchmarking
-benchmarks/graphs
+# test coverage
+.nyc_output/
+coverage/
 
-# ignore additional files using core.excludesFile
-# https://git-scm.com/docs/gitignore
+# Prisma generated client (if output is customised outside node_modules)
+prisma/generated/
