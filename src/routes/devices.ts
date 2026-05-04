@@ -1,5 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
+import { randomUUID } from 'crypto';
 import { prisma } from '../lib/prisma';
 import { AppError } from '../middleware/errorHandler';
 import type { DeviceTypeEnum } from '@prisma/client';
@@ -115,19 +116,28 @@ router.patch('/:id', async (req: Request, res: Response, next: NextFunction) => 
 });
 
 const RegisterDeviceSchema = z.object({
-  deviceId:     z.string(),
-  deviceType:   z.string().optional().default('multi_sensor'),
-  patientId:    z.string().optional(),
+  deviceId:   z.string().optional(), // auto-generated if not supplied
+  deviceType: z.string().optional().default('multi_sensor'),
+  patientId:  z.string().optional(),
+  label:      z.string().optional(),
+});
+
+// ── GET /devices/types ───────────────────────────────────────────────────
+router.get('/types', (_req: Request, res: Response) => {
+  // These values come directly from the device_type_enum in the DB schema.
+  res.json(['multi_sensor', 'other']);
 });
 
 // ── POST /devices ─────────────────────────────────────────────────────────────
 router.post('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { deviceId, deviceType, patientId } = RegisterDeviceSchema.parse(req.body);
+    const { deviceId, deviceType, patientId, label } = RegisterDeviceSchema.parse(req.body);
+    const newDeviceId = deviceId?.trim() || `DEV-${randomUUID().slice(0, 8).toUpperCase()}`;
 
     await prisma.device.create({
       data: {
-        deviceId,
+        deviceId: newDeviceId,
+        label:    label ?? null,
         deviceType: deviceType as DeviceTypeEnum,
         connectionStatus: 'disconnected',
         ...(patientId && {
@@ -138,7 +148,7 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
       },
     });
 
-    const devices = await fetchDevices({ deviceId });
+    const devices = await fetchDevices({ deviceId: newDeviceId });
     res.status(201).json(formatDevice(devices[0]));
   } catch (err) {
     next(err);

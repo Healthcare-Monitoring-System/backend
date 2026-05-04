@@ -7,18 +7,19 @@ const router = Router();
 function formatDoctor(d: DoctorWithRelations) {
   const user = d.user;
   return {
-    id:             d.doctorId.toString(),
-    name:           `${user.firstName} ${user.lastName}`,
-    firstName:      user.firstName,
-    lastName:       user.lastName,
-    email:          user.email,
-    avatarUrl:      user.avatarUrl ?? null,
-    gender:         user.gender    ?? null,
-    contactNo:      user.contactNo ?? null,
-    organizationId: d.organizationId?.toString() ?? null,
-    isOnline:       user.isOnline,
+    id:               d.doctorId.toString(),
+    name:             `${user.firstName} ${user.lastName}`,
+    firstName:        user.firstName,
+    lastName:         user.lastName,
+    email:            user.email,
+    avatarUrl:        user.avatarUrl ?? null,
+    gender:           user.gender    ?? null,
+    contactNo:        user.contactNo ?? null,
+    organizationId:   d.organizationId?.toString() ?? null,
+    organizationName: d.organization?.name ?? null,
+    isOnline:         user.isOnline,
     // Backward-compat alias used by front-end
-    display_name:   `${user.firstName} ${user.lastName}`,
+    display_name:     `${user.firstName} ${user.lastName}`,
   };
 }
 
@@ -34,15 +35,31 @@ function fetchDoctors(where?: object) {
           avatarUrl: true, gender: true, contactNo: true, isOnline: true,
         },
       },
+      organization: { select: { id: true, name: true } },
     },
     orderBy: { doctorId: 'asc' },
   });
 }
 
 // ── GET /doctors ─────────────────────────────────────────────────────────────
-router.get('/', async (_req: Request, res: Response, next: NextFunction) => {
+router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const doctors = await fetchDoctors();
+    const { search, orgId } = req.query as { search?: string; orgId?: string };
+    const where: Record<string, unknown> = {};
+    if (orgId) where.organizationId = BigInt(orgId);
+    if (search) {
+      const s = search.toLowerCase();
+      // Filter after fetch (simple ILIKE-equivalent via Prisma mode)
+      const doctors = await fetchDoctors(
+        Object.keys(where).length ? where : undefined,
+      );
+      const filtered = doctors.filter((d) =>
+        `${d.user.firstName} ${d.user.lastName}`.toLowerCase().includes(s),
+      );
+      res.json(filtered.map(formatDoctor));
+      return;
+    }
+    const doctors = await fetchDoctors(Object.keys(where).length ? where : undefined);
     res.json(doctors.map(formatDoctor));
   } catch (err) {
     next(err);
@@ -57,6 +74,7 @@ router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
       where: { doctorId },
       include: {
         user: true,
+        organization: { select: { id: true, name: true } },
         careTeams: {
           include: {
             patient: {

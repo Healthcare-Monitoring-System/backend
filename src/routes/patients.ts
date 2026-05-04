@@ -19,6 +19,7 @@ function formatPatient(p: PatientWithRelations) {
     contactNo:      user?.contactNo ?? null,
     avatarUrl:      user?.avatarUrl ?? null,
     organizationId: p.organizationId?.toString() ?? null,
+    organizationName: p.organization?.name ?? null,
     admittedAt:     p.admittedAt?.toISOString()  ?? null,
     dischargedAt:   p.dischargedAt?.toISOString() ?? null,
     riskScore:      p.riskScore     ?? null,
@@ -52,6 +53,7 @@ async function fetchPatients(where?: object) {
           gender: true, birthDay: true, contactNo: true, avatarUrl: true,
         },
       },
+      organization: { select: { id: true, name: true } },
       deviceAssignments: {
         select: { deviceId: true, validFrom: true, validTo: true },
         orderBy: { validFrom: 'desc' },
@@ -98,6 +100,7 @@ router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
           select: { deviceId: true, validFrom: true, validTo: true },
           orderBy: { validFrom: 'desc' },
         },
+        organization: { select: { id: true, name: true } },
         careTeam: {
           include: {
             doctor: {
