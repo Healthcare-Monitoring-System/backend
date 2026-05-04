@@ -8,7 +8,7 @@ const router = Router();
 const UpdateUserSchema = z.object({
   firstName:  z.string().min(1).optional(),
   lastName:   z.string().optional(),
-  avatarUrl:  z.string().url().nullable().optional(),
+  avatarUrl:  z.string().nullable().optional(),
   contactNo:  z.string().nullable().optional(),
   birthDay:   z.string().nullable().optional(), // ISO date string
   gender:     z.enum(['male', 'female']).nullable().optional(),

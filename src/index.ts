@@ -28,7 +28,7 @@ app.use(
     credentials: true,
   }),
 );
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '10mb' }));
 
 // ── Health check ─────────────────────────────────────────────────────────────
 app.get('/api/v1/', (_req, res) => {

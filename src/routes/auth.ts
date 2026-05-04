@@ -13,6 +13,7 @@ const DEMO_PASSWORDS: Record<string, string> = {
   'doctor@test.com':  'password',
   'patient@test.com': 'password',
   'admin@test.com':   'password',
+  'h_admin@test.com': 'password',
 };
 
 const LoginSchema = z.object({
