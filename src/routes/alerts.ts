@@ -1,0 +1,116 @@
+import { Router, Request, Response, NextFunction } from 'express';
+import { prisma } from '../lib/prisma';
+import { AppError } from '../middleware/errorHandler';
+
+const router = Router();
+
+function formatAlert(a: AlertWithPatient) {
+  const patientUser = a.patient?.user;
+  return {
+    id:           a.id.toString(),
+    deviceId:     a.deviceId,
+    patientId:    a.patientId?.toString() ?? null,
+    patientName:  patientUser
+                    ? `${patientUser.firstName} ${patientUser.lastName}`
+                    : null,
+    ts:           a.ts.toISOString(),
+    pulse:        a.pulse        ?? null,
+    bloodOxygen:  a.bloodOxygen  ?? null,
+    temperature:  a.temperature  ?? null,
+    isFalling:    a.isFalling,
+    isMoving:     a.isMoving,
+    hrStatus:     a.hrStatus     ?? null,
+    spo2Status:   a.spo2Status   ?? null,
+    tempStatus:   a.tempStatus   ?? null,
+    reason:       a.reason,
+    acknowledged: a.acknowledged,
+    createdAt:    a.createdAt.toISOString(),
+    // Backward-compat: derive a severity string for front-end
+    severity: (() => {
+      const statuses = [a.hrStatus, a.spo2Status, a.tempStatus];
+      if (statuses.includes('critical')) return 'critical';
+      if (statuses.includes('warning'))  return 'warning';
+      return 'warning';
+    })(),
+    // Front-end uses 'message' as the display string
+    message: a.reason,
+    timestamp: a.ts.toISOString(),
+  };
+}
+
+type AlertWithPatient = Awaited<ReturnType<typeof fetchAlerts>>[number];
+
+function fetchAlerts(where?: object) {
+  return prisma.alert.findMany({
+    where,
+    include: {
+      patient: {
+        include: {
+          user: { select: { firstName: true, lastName: true } },
+        },
+      },
+    },
+    orderBy: { ts: 'desc' },
+    take: 200,
+  });
+}
+
+// ── GET /alerts ───────────────────────────────────────────────────────────────
+// Query params: ?patientId=&acknowledged=false|true|all
+router.get('/', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { patientId, acknowledged } = req.query as {
+      patientId?: string;
+      acknowledged?: string;
+    };
+
+    const where: Record<string, unknown> = {};
+
+    if (patientId) {
+      where['patientId'] = BigInt(patientId);
+    }
+
+    // Default: only unacknowledged unless explicitly asked for all
+    if (acknowledged === 'true') {
+      where['acknowledged'] = true;
+    } else if (acknowledged !== 'all') {
+      where['acknowledged'] = false;
+    }
+
+    const alerts = await fetchAlerts(where);
+    res.json(alerts.map(formatAlert));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ── PATCH /alerts/:id/acknowledge ─────────────────────────────────────────────
+router.patch('/:id/acknowledge', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const id = BigInt(req.params.id);
+
+    const alert = await prisma.alert.update({
+      where: { id },
+      data:  { acknowledged: true },
+      include: {
+        patient: {
+          include: {
+            user: { select: { firstName: true, lastName: true } },
+          },
+        },
+      },
+    });
+
+    res.json(formatAlert(alert));
+  } catch (err) {
+    const e = err as AppError;
+    // Prisma P2025 = record not found
+    if ((e as NodeJS.ErrnoException).message?.includes('P2025')) {
+      e.statusCode = 404;
+      e.message = 'Alert not found';
+    }
+    next(e);
+  }
+});
+
+export default router;

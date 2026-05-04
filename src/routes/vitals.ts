@@ -1,0 +1,112 @@
+import { Router, Request, Response, NextFunction } from 'express';
+import { z } from 'zod';
+import { queryLatestVital, queryVitalHistory } from '../lib/influx';
+import { AppError } from '../middleware/errorHandler';
+import { prisma } from '../lib/prisma';
+
+const router = Router();
+
+const HistoryQuerySchema = z.object({
+  start: z.string().optional().default('-1h'),
+  limit: z.coerce.number().int().min(1).max(1000).optional().default(300),
+});
+
+// ── GET /vitals/:deviceId/latest ──────────────────────────────────────────────
+router.get('/:deviceId/latest', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { deviceId } = req.params;
+    const vital = await queryLatestVital(deviceId);
+
+    if (!vital) {
+      res.json(null);
+      return;
+    }
+
+    // Shape to match the VitalUpdate type used by the front-end stores
+    res.json({
+      patientId:  null, // Front-end resolves this from its store
+      deviceId,
+      timestamp:  vital.timestamp,
+      temperature: vital.temperature,
+      spo2:        vital.bloodOxygen,
+      pulse_rate:  vital.pulse,
+      isFalling:   vital.isFalling,
+      isMoving:    vital.isMoving,
+      hrStatus:    vital.hrStatus,
+      spo2Status:  vital.spo2Status,
+      tempStatus:  vital.tempStatus,
+      overallStatus: vital.overallStatus,
+      riskScore:   vital.riskScore,
+      motion_data: { acc: { x: 0, y: 0, z: 0 }, gyro: { x: 0, y: 0, z: 0 } },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ── GET /vitals/:deviceId/history ─────────────────────────────────────────────
+router.get('/:deviceId/history', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { deviceId } = req.params;
+    const { start, limit } = HistoryQuerySchema.parse(req.query);
+
+    const vitals = await queryVitalHistory(deviceId, start, limit);
+    res.json(
+      vitals.map((v) => ({
+        deviceId,
+        timestamp:   v.timestamp,
+        temperature: v.temperature,
+        spo2:        v.bloodOxygen,
+        pulse_rate:  v.pulse,
+        isFalling:   v.isFalling,
+        isMoving:    v.isMoving,
+        overallStatus: v.overallStatus,
+        riskScore:   v.riskScore,
+        motion_data: { acc: { x: 0, y: 0, z: 0 }, gyro: { x: 0, y: 0, z: 0 } },
+      })),
+    );
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ── GET /vitals/patient/:patientId/history ────────────────────────────────────
+// Resolves the patient's active device then queries InfluxDB history
+router.get('/patient/:patientId/history', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { patientId } = req.params;
+    const { start, limit } = HistoryQuerySchema.parse(req.query);
+
+    // Find the active device assignment
+    const assignment = await prisma.patientDeviceAssignment.findFirst({
+      where: { patientId: BigInt(patientId), validTo: null },
+      orderBy: { validFrom: 'desc' },
+    });
+
+    if (!assignment) {
+      res.json([]);
+      return;
+    }
+
+    const vitals = await queryVitalHistory(assignment.deviceId, start, limit);
+    res.json(
+      vitals.map((v) => ({
+        patientId,
+        deviceId: assignment.deviceId,
+        timestamp:   v.timestamp,
+        temperature: v.temperature,
+        spo2:        v.bloodOxygen,
+        pulse_rate:  v.pulse,
+        isFalling:   v.isFalling,
+        isMoving:    v.isMoving,
+        overallStatus: v.overallStatus,
+        riskScore:   v.riskScore,
+        motion_data: { acc: { x: 0, y: 0, z: 0 }, gyro: { x: 0, y: 0, z: 0 } },
+      })),
+    );
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;
