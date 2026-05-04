@@ -1,3 +1,16 @@
+/**
+ * Main Express application entry point.
+ * Sets up OIDC/PKCE authentication with Keycloak.
+ */
+
+import cookieParser from 'cookie-parser';
+import { initializeDatabase, closeDatabase } from './db/client';
+import { InMemorySessionStore } from './auth/sessionStore';
+import { initializeJWKS as initJWKS } from './auth/jwt';
+import { authConfig } from './auth/config';
+import { createAuthenticationMiddleware, createRoleAuthorizationMiddleware } from './auth/middleware';
+import { AuthService } from './db/authService';
+
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
@@ -16,9 +29,10 @@ import organizationsRouter from './routes/organizations';
 import auditEventsRouter  from './routes/auditEvents';
 import assignReqRouter    from './routes/assignReq';
 import clinicianNotesRouter from './routes/clinicianNotes';
+import usersRouter         from './routes/users';
 
 const app = express();
-const PORT = Number(process.env.PORT ?? 4000);
+const port = process.env.PORT || 8000;
 
 // ── Middleware ───────────────────────────────────────────────────────────────
 app.use(
@@ -27,9 +41,12 @@ app.use(
     credentials: true,
   }),
 );
-app.use(express.json({ limit: '1mb' }));
 
-// ── Health check ─────────────────────────────────────────────────────────────
+const sessionStore = new InMemorySessionStore();
+
+
+app.use(express.json({ limit: '10mb' }));
+
 app.get('/api/v1/', (_req, res) => {
   res.json({ ok: true, service: 'healthcare-backend', version: '1.0.0' });
 });
@@ -44,10 +61,44 @@ app.use('/api/v1/vitals',        vitalsRouter);
 app.use('/api/v1/organizations', organizationsRouter);
 app.use('/api/v1/audit-events',  auditEventsRouter);
 app.use('/api/v1/assign-req',    assignReqRouter);
+app.use('/api/v1/users',         usersRouter);
 
 // Nested routes: /patients/:patientId/care-team and /patients/:patientId/notes
 app.use('/api/v1/patients/:patientId/care-team', careTeamRouter);
 app.use('/api/v1/patients/:patientId/notes',     clinicianNotesRouter);
+
+
+
+// Initialize auth service
+// const authService = new AuthService(dbPool);
+
+// Initialize JWT verification
+try {
+    initJWKS(authConfig.keycloakUrl, authConfig.keycloakRealm);
+    console.log('JWKS client initialized');
+} catch (error) {
+    console.error('Failed to initialize JWKS:', error);
+    process.exit(1);
+}
+
+// Middleware
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+app.use(cookieParser());
+
+// Create middleware instances
+const requireAuth = createAuthenticationMiddleware(sessionStore);
+const requireRole = (roles: string[]) =>
+    createRoleAuthorizationMiddleware(sessionStore, roles);
+
+// Protected route example: GET /api/protected/me (requires authentication)
+app.get('/api/protected/me', requireAuth, (req, res) => {
+    res.json({
+        success: true,
+        user: req.user,
+    });
+});
+
 
 // ── Error handler (must be last) ──────────────────────────────────────────────
 app.use(errorHandler);
@@ -56,9 +107,9 @@ app.use(errorHandler);
 const server = http.createServer(app);
 initSocket(server);
 
-server.listen(PORT, () => {
-  console.log(`[server] Healthcare backend listening on http://localhost:${PORT}`);
-  console.log(`[server] API base: http://localhost:${PORT}/api/v1/`);
+server.listen(port, () => {
+  console.log(`[server] Healthcare backend listening on http://localhost:${port}`);
+  console.log(`[server] API base: http://localhost:${port}/api/v1/`);
 });
 
 // ── Graceful shutdown ─────────────────────────────────────────────────────────
@@ -68,3 +119,15 @@ const shutdown = () => {
 };
 process.on('SIGTERM', shutdown);
 process.on('SIGINT',  shutdown);
+
+
+
+// // Error handling middleware
+// app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+//     console.error('Unhandled error:', err);
+//     res.status(500).json({
+//         success: false,
+//         message: 'Internal server error',
+//         error: process.env.NODE_ENV === 'development' ? err.message : undefined,
+//     });
+// });

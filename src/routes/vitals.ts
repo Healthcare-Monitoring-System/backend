@@ -24,7 +24,7 @@ router.get('/:deviceId/latest', async (req: Request, res: Response, next: NextFu
 
     // Shape to match the VitalUpdate type used by the front-end stores
     res.json({
-      patientId:  null, // Front-end resolves this from its store
+      patientId:  null,
       deviceId,
       timestamp:  vital.timestamp,
       temperature: vital.temperature,
@@ -37,7 +37,10 @@ router.get('/:deviceId/latest', async (req: Request, res: Response, next: NextFu
       tempStatus:  vital.tempStatus,
       overallStatus: vital.overallStatus,
       riskScore:   vital.riskScore,
-      motion_data: { acc: { x: 0, y: 0, z: 0 }, gyro: { x: 0, y: 0, z: 0 } },
+      motion_data: {
+        acc:  { x: vital.isMoving ? 1 : 0, y: vital.isFalling ? 2 : 0, z: 0 },
+        gyro: { x: 0, y: 0, z: 0 },
+      },
     });
   } catch (err) {
     next(err);
@@ -62,7 +65,10 @@ router.get('/:deviceId/history', async (req: Request, res: Response, next: NextF
         isMoving:    v.isMoving,
         overallStatus: v.overallStatus,
         riskScore:   v.riskScore,
-        motion_data: { acc: { x: 0, y: 0, z: 0 }, gyro: { x: 0, y: 0, z: 0 } },
+        motion_data: {
+          acc:  { x: v.isMoving ? 1 : 0, y: v.isFalling ? 2 : 0, z: 0 },
+          gyro: { x: 0, y: 0, z: 0 },
+        },
       })),
     );
   } catch (err) {
@@ -101,7 +107,10 @@ router.get('/patient/:patientId/history', async (req: Request, res: Response, ne
         isMoving:    v.isMoving,
         overallStatus: v.overallStatus,
         riskScore:   v.riskScore,
-        motion_data: { acc: { x: 0, y: 0, z: 0 }, gyro: { x: 0, y: 0, z: 0 } },
+        motion_data: {
+          acc:  { x: v.isMoving ? 1 : 0, y: v.isFalling ? 2 : 0, z: 0 },
+          gyro: { x: 0, y: 0, z: 0 },
+        },
       })),
     );
   } catch (err) {

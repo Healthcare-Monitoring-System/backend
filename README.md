@@ -1,0 +1,446 @@
+# Healthcare Backend - OIDC Authentication System
+
+A complete Node.js/Express implementation of OIDC login flow with Keycloak using PKCE, server-side sessions, role-based authorization, and database persistence.
+
+## Features
+
+✅ **OIDC/Keycloak Integration**
+- Authorization Code flow with PKCE for enhanced security
+- Automatic JWT signature verification using JWKS
+- Secure token exchange and claim extraction
+
+✅ **Server-Side Session Management**
+- All tokens stored server-side (never exposed to browser)
+- Opaque session ID in httpOnly, secure cookie
+- Configurable session expiration
+- In-memory store (swappable with Redis)
+
+✅ **Role-Based Access Control**
+- Role extraction from JWT claims
+- Middleware for route protection
+- Support for multiple roles per user
+- Easy per-route authorization
+
+✅ **Database Integration**
+- OIDC identity separation (auth_subjects table)
+- Doctor and patient linking to authentication
+- Automatic auth subject upsert on login
+- Repository pattern for clean queries
+
+✅ **Security Features**
+- PKCE for public client protection
+- Cryptographically secure random generation
+- JWT signature verification
+- Protection against CSRF, token interception
+- Row-level security on auth_subjects table
+
+## Project Structure
+
+```
+src/
+  auth/
+    config.ts         # Keycloak and app configuration
+    jwt.ts            # JWT verification and claim extraction
+    middleware.ts     # Authentication/authorization middleware
+    pkce.ts           # PKCE utilities
+    sessionStore.ts   # Session storage interface and in-memory impl
+  db/
+    authService.ts    # Auth database operations using pg Pool
+    client.ts         # PostgreSQL pool initialization
+  middleware/
+    errorHandler.ts   # (For custom error handling if needed)
+  routes/
+    auth.ts           # Auth endpoints (login, callback, logout)
+    alerts.ts         # (Existing)
+    devices.ts        # (Existing)
+    doctors.ts        # (Existing)
+    patients.ts       # (Existing)
+  utils/
+    errors.ts         # (For shared error classes)
+  index.ts            # Main Express app
+supabase/
+  migrations/
+    003_auth_subjects.sql          # Auth subject table
+    004_auth_subject_links.sql     # Doctor/patient linking
+```
+
+## Quick Start
+
+### 1. Install Dependencies
+```bash
+npm install
+```
+
+### 2. Set Environment Variables
+Copy `.env.example` to `.env.local` and fill in your values:
+```bash
+KEYCLOAK_URL=http://localhost:8080
+KEYCLOAK_REALM=master
+KEYCLOAK_CLIENT_ID=your-client-id
+KEYCLOAK_CLIENT_SECRET=your-client-secret
+DATABASE_URL=postgresql://postgres:password@localhost:5432/healthcare_db
+```
+
+### 3. Apply Database Migrations
+Run migrations using psql:
+```bash
+psql -U postgres -d healthcare_db -f supabase/migrations/003_auth_subjects.sql
+psql -U postgres -d healthcare_db -f supabase/migrations/004_auth_subject_links.sql
+```
+
+Alternatively, execute the SQL manually in your database client.
+
+### 4. Start Development Server
+```bash
+npm run dev
+```
+
+Server runs on `http://localhost:3000`
+
+## API Endpoints
+
+### Public Endpoints
+
+#### `GET /api/auth/login`
+Initiates OIDC login flow.
+
+**Response:**
+```json
+{
+  "success": true,
+  "authUrl": "https://keycloak-url/auth?client_id=..."
+}
+```
+
+#### `POST /api/auth/callback`
+Handles Keycloak callback and exchanges authorization code for tokens.
+
+**Request:**
+```json
+{
+  "code": "authorization-code-from-keycloak",
+  "state": "state-parameter"
+}
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "sessionId": "opaque-session-id",
+  "user": {
+    "sub": "user-subject-id",
+    "role": "doctor",
+    "preferred_username": "john_doe",
+    "name": "John Doe",
+    "email": "john@example.com"
+  }
+}
+```
+
+#### `POST /api/auth/logout`
+Clears server-side session and cookie.
+
+**Response:**
+```json
+{
+  "success": true,
+  "message": "Logged out"
+}
+```
+
+### Protected Endpoints
+
+#### `GET /api/protected/me`
+Returns current user session info. **Requires authentication.**
+
+**Response:**
+```json
+{
+  "success": true,
+  "user": {
+    "sub": "user-id",
+    "role": "doctor",
+    "preferred_username": "john_doe",
+    "name": "John Doe",
+    "email": "john@example.com",
+    "auth_subject_id": 123
+  }
+}
+```
+
+#### `GET /api/protected/doctors/info`
+Doctor-only endpoint. **Requires doctor or admin role.**
+
+#### `GET /api/protected/patients/info`
+Patient-only endpoint. **Requires patient role.**
+
+## Usage Examples
+
+### Protecting Routes with Authentication
+
+```typescript
+app.get('/api/my-data', requireAuth, (req, res) => {
+  // req.user contains the session data
+  const userId = req.user.sub;
+  res.json({ userId });
+});
+```
+
+### Protecting Routes with Roles
+
+```typescript
+app.post('/api/patients', requireRole(['doctor', 'admin']), (req, res) => {
+  // Only doctors and admins
+  res.json({ message: 'Created patient' });
+});
+
+app.get('/api/prescriptions', requireRole(['doctor']), (req, res) => {
+  // Only doctors
+  res.json({ prescriptions: [] });
+});
+```
+
+### Creating a Router with Auth
+
+```typescript
+import { express } from 'express';
+import { createRoleAuthorizationMiddleware } from './auth/middleware';
+
+const doctorRouter = express.Router();
+doctorRouter.use(requireRole(['doctor', 'admin']));
+
+doctorRouter.get('/patients', (req, res) => {
+  // All routes here require doctor role
+  res.json({ patients: [] });
+});
+
+app.use('/api/doctors', doctorRouter);
+```
+
+## Authentication Flow Diagram
+
+```
+1. Login Initiation
+   Frontend → GET /api/auth/login
+   ← Return authUrl
+   Frontend redirects to authUrl
+
+2. User Authentication (at Keycloak)
+   User enters credentials
+   Keycloak verifies and generates auth code
+
+3. Callback & Token Exchange
+   Keycloak → POST /api/auth/callback?code=...&state=...
+   Backend validates state (CSRF protection)
+   Backend exchanges code + code_verifier for tokens
+
+4. JWT Verification
+   Backend verifies JWT signature using JWKS
+   Backend extracts claims (sub, roles, email, etc)
+
+5. Session Creation
+   Backend creates server-side session with tokens & claims
+   Backend stores session in InMemorySessionStore
+   Backend links auth subject to doctor/patient
+   Backend sets session_id in httpOnly cookie
+
+6. Response to Frontend
+   Backend ← { success, user, sessionId }
+   Frontend stores user in state (not localStorage!)
+   Cookie automatically sent on subsequent requests
+
+7. Subsequent Requests
+   Frontend → GET /api/protected/me
+   Browser sends Cookie: session_id=...
+   Middleware loads session from server-side store
+   Middleware attaches req.user
+   Route handler uses req.user
+
+8. Logout
+   Frontend → POST /api/auth/logout
+   Backend clears session
+   Backend clears cookie
+   Frontend clears user state
+```
+
+## Security Considerations
+
+### PKCE (Proof Key for Public Clients)
+Implemented per RFC 7636 to prevent authorization code interception:
+- Code verifier: 128-character random string
+- Code challenge: SHA-256 hash of verifier
+- Only server knows code_verifier, protects against code theft
+
+### Token Security
+- **Never in browser**: Access/refresh tokens stored only on server
+- **Verified on arrival**: JWT signatures checked against Keycloak JWKS
+- **Claims extracted safely**: Role and user info parsed securely
+
+### Session Security
+- **Opaque session ID**: No sensitive data in cookie
+- **httpOnly flag**: Prevents JavaScript access
+- **Secure flag**: HTTPS only in production
+- **SameSite=strict**: CSRF protection
+- **Server-side expiration**: Automatic cleanup of old sessions
+
+### Database Relationships
+- `auth_subjects`: Single source of truth for OIDC identity
+- `doctors.auth_subject_id` (unique FK): One doctor per auth subject
+- `patients.auth_subject_id` (unique FK): One patient per auth subject
+- RLS policies: Enhanced row-level access control
+
+## Extending the Implementation
+
+### Adding Custom Claims
+
+In `src/auth/jwt.ts`, extend `UserClaims`:
+```typescript
+export interface UserClaims {
+  sub: string;
+  roles: string[];
+  preferred_username: string;
+  name: string;
+  email: string;
+  phone?: string;           // Add custom fields
+  organization?: string;
+}
+
+export function extractClaims(decodedToken: any): UserClaims {
+  // Add extraction logic
+  return {
+    // ... existing fields
+    phone: decodedToken.phone,
+    organization: decodedToken.org,
+  };
+}
+```
+
+### Switching to Redis for Sessions
+
+Create `src/auth/redisSessionStore.ts`:
+```typescript
+import { createClient } from 'redis';
+import { SessionStore, SessionData } from './sessionStore';
+
+export class RedisSessionStore implements SessionStore {
+  private client = createClient();
+
+  async setSession(sessionId: string, data: SessionData): Promise<void> {
+    await this.client.setEx(
+      `session:${sessionId}`,
+      data.expires_at - Date.now(),
+      JSON.stringify(data)
+    );
+  }
+
+  // ... implement other methods
+}
+```
+
+Then in `src/index.ts`:
+```typescript
+import { RedisSessionStore } from './auth/redisSessionStore';
+const sessionStore = new RedisSessionStore();
+```
+
+### Adding Token Refresh
+
+Implement silent refresh in middleware:
+```typescript
+export async function refreshTokenIfNeeded(
+  session: SessionData,
+  sessionStore: SessionStore
+) {
+  if (session.expires_at - Date.now() < 5 * 60 * 1000) {
+    // Less than 5 min remaining
+    const newTokens = await exchangeRefreshToken(session.refresh_token);
+    session.access_token = newTokens.access_token;
+    session.expires_at = Date.now() + newTokens.expires_in * 1000;
+    await sessionStore.setSession(sessionId, session);
+  }
+}
+```
+
+### Custom Role Mapping
+
+Modify `getPrimaryRole()` in `src/auth/jwt.ts`:
+```typescript
+export function getPrimaryRole(roles: string[]): string {
+  // Custom priority
+  if (roles.includes('super_admin')) return 'super_admin';
+  if (roles.includes('admin')) return 'admin';
+  if (roles.includes('radiologist')) return 'doctor';
+  if (roles.includes('nurse')) return 'medical';
+  // ... more roles
+  return 'user';
+}
+```
+
+## Production Deployment Checklist
+
+- [ ] Set `NODE_ENV=production`
+- [ ] Set `SECURE_COOKIE=true` (requires HTTPS)
+- [ ] Use HTTPS for all URLs
+- [ ] Replace `InMemorySessionStore` with Redis/Memcached
+- [ ] Set strong random `KEYCLOAK_CLIENT_SECRET`
+- [ ] Configure Keycloak to use HTTPS
+- [ ] Enable rate limiting on `/api/auth/callback`
+- [ ] Implement request logging and monitoring
+- [ ] Set up CORS properly for frontend domain
+- [ ] Enable HTTPS in Keycloak OAuth client settings
+- [ ] Verify email verification is enabled in Keycloak
+- [ ] Backup and secure Supabase credentials
+- [ ] Test failover and recovery scenarios
+- [ ] Implement audit logging for auth events
+
+## Performance Optimization
+
+### Caching JWKS
+The JWKS client caches public keys automatically. No additional action needed.
+
+### Session Cleanup
+In-memory store cleans up expired sessions every 5 minutes. For Redis, set TTL on keys.
+
+### Connection Pooling
+
+The `pg` library handles connection pooling automatically via `Pool`:
+- Max connections: 10 (configurable via `DB_POOL_MAX`)
+- Idle timeout: 30s (configurable via `DB_IDLE_TIMEOUT`)
+- Automatic reconnection on pool errors
+- Graceful cleanup on app shutdown
+
+## Troubleshooting
+
+### 401 Unauthorized on all protected routes
+- Check `SESSION_COOKIE_NAME` matches between setting and reading
+- Verify session_id cookie is being sent with requests
+- Check session hasn't expired in server store
+
+### "JWKS client not initialized"
+- Ensure `KEYCLOAK_URL` and `KEYCLOAK_REALM` are correct
+- Verify Keycloak is running and accessible
+- Check firewall rules
+
+### "No doctor found with email"
+- Verify email in Keycloak matches email in doctors table exactly
+- Check email_verified flag in Keycloak
+- Ensure no typos or case mismatches
+
+### "Invalid or expired state"
+- State expires after 1 hour
+- User may have taken too long to authenticate
+- Browser cookies may be disabled/cleared
+
+## Contributing
+
+When extending the auth system:
+1. Keep session store interface clean (for easy backend swapping)
+2. Add TypeScript types to all functions
+3. Document middleware usage with examples
+4. Update this README with new features
+5. Test with multiple roles and edge cases
+
+## License
+
+ISC
