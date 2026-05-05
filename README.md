@@ -2,7 +2,28 @@
 
 A complete Node.js/Express implementation of OIDC login flow with Keycloak using PKCE, server-side sessions, role-based authorization, and database persistence.
 
----
+## 🚀 Production Deployment Status
+
+**Server**: 139.59.66.194 (DigitalOcean K3s) | **Namespace**: d2 | **Service**: backend-api:8000
+
+### Quick Verification
+```bash
+# SSH to server
+ssh root@139.59.66.194
+
+# Check backend pod status
+kubectl get pods -n d2 -l app=backend-api -o wide
+
+# View application logs
+kubectl logs -n d2 -l app=backend-api --tail=20
+
+# Test API health (from server)
+kubectl port-forward -n d2 svc/backend-api 8000:8000 &
+curl http://localhost:8000/health
+```
+
+**For comprehensive verification commands and troubleshooting, see the [Kubernetes Deployment](#-docker--kubernetes-deployment) section below.**
+
 
 ## 🚀 Docker & Kubernetes Deployment
 
