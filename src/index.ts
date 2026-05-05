@@ -11,7 +11,7 @@ import cookieParser from 'cookie-parser';
 import { initializeDatabase, getDatabase, closeDatabase } from './db/client';
 import { InMemorySessionStore } from './auth/sessionStore';
 import { initializeJWKS as initJWKS } from './auth/jwt';
-import { authConfig } from './auth/config';
+import { getAuthConfig } from './auth/config';
 import { createAuthenticationMiddleware, createRoleAuthorizationMiddleware } from './auth/middleware';
 import { AuthService } from './db/authService';
 import { createAuthRouter } from './routes/auth';
@@ -23,6 +23,7 @@ import cors from 'cors';
 
 const app: Express = express();
 const port = process.env.PORT || 8000;
+const authConfig = getAuthConfig();
 
 app.use(cors({
     origin: 'http://localhost:3000',

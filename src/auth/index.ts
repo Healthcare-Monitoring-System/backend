@@ -28,4 +28,4 @@ export {
 } from './middleware';
 
 // Configuration
-export { authConfig, loadAuthConfig } from './config';
+export { getAuthConfig, loadAuthConfig } from './config';

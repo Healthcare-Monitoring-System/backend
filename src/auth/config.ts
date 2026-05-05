@@ -13,6 +13,8 @@ export interface AuthConfig {
   secureCookie: boolean; // Use secure flag for cookies in production
 }
 
+let cachedAuthConfig: AuthConfig | null = null;
+
 export function loadAuthConfig(): AuthConfig {
   const keycloakUrl = process.env.KEYCLOAK_URL || 'http://localhost:8080';
   const keycloakRealm = process.env.KEYCLOAK_REALM || 'master';
@@ -39,4 +41,9 @@ export function loadAuthConfig(): AuthConfig {
   };
 }
 
-export const authConfig = loadAuthConfig();
+export function getAuthConfig(): AuthConfig {
+  if (!cachedAuthConfig) {
+    cachedAuthConfig = loadAuthConfig();
+  }
+  return cachedAuthConfig;
+}

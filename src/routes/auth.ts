@@ -9,7 +9,7 @@ import { randomBytes } from 'crypto';
 import { SessionStore } from '../auth/sessionStore';
 import { generateState, generatePKCEPair } from '../auth/pkce';
 import { verifyToken, extractClaims, getPrimaryRole } from '../auth/jwt';
-import { authConfig } from '../auth/config';
+import { getAuthConfig } from '../auth/config';
 import {
     setSessionCookie,
     clearSessionCookie,
@@ -23,6 +23,7 @@ export function createAuthRouter(
     authService: AuthService
 ): Router {
     const router = Router();
+    const authConfig = getAuthConfig();
 
     /**
      * GET /api/auth/login
