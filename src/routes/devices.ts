@@ -8,7 +8,7 @@ import type { DeviceTypeEnum } from '@prisma/client';
 const router = Router();
 
 function formatDevice(d: DeviceWithAssignment) {
-  const activeAssignment = d.patientAssignments.find((a) => !a.validTo);
+  const activeAssignment = d.patientAssignments.find((a: { patientId: bigint | null; validFrom: Date; validTo: Date | null }) => !a.validTo);
   return {
     id:               d.deviceId,
     deviceId:         d.deviceId,

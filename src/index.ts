@@ -4,7 +4,7 @@
  */
 
 import cookieParser from 'cookie-parser';
-import { initializeDatabase, closeDatabase } from './db/client';
+import { closeDatabase } from './db/client';
 import { InMemorySessionStore } from './auth/sessionStore';
 import { initializeJWKS as initJWKS } from './auth/jwt';
 import { authConfig } from './auth/config';

@@ -1,9 +1,15 @@
-/**
+﻿/**
  * Database service layer for authentication and identity operations.
  * Handles CRUD operations on auth_subjects, doctors, and patients.
+ *
+ * NOTE: auth_subjects is a legacy OIDC table that is not modelled in
+ * schema.prisma. Operations against it use prisma.$queryRaw / $executeRaw
+ * with tagged-template parameterised queries (safe from SQL injection).
+ * All other operations use standard Prisma model queries.
  */
 
-import { Pool } from 'pg';
+import { prisma } from '../lib/prisma';
+import { Prisma } from '@prisma/client';
 
 export interface AuthSubject {
   id: number;
@@ -15,114 +21,81 @@ export interface AuthSubject {
 }
 
 export class AuthService {
-  constructor(private pool: Pool) {}
-
   /**
    * Upsert an auth subject by sub claim.
    * Returns the auth_subject record.
    */
   async upsertAuthSubject(sub: string): Promise<AuthSubject> {
-    try {
-      // Check if exists
-      const existingResult = await this.pool.query(
-        'SELECT * FROM auth_subjects WHERE sub = $1',
-        [sub]
+    const existing = await prisma.$queryRaw<AuthSubject[]>(
+      Prisma.sql`SELECT * FROM auth_subjects WHERE sub = ${sub}`
+    );
+
+    if (existing.length > 0) {
+      const updated = await prisma.$queryRaw<AuthSubject[]>(
+        Prisma.sql`
+          UPDATE auth_subjects
+          SET last_seen_at = NOW(), updated_at = NOW()
+          WHERE sub = ${sub}
+          RETURNING *
+        `
       );
-
-      if (existingResult.rows.length > 0) {
-        // Update last_seen_at
-        const updateResult = await this.pool.query(
-          `UPDATE auth_subjects 
-           SET last_seen_at = NOW(), updated_at = NOW() 
-           WHERE sub = $1 
-           RETURNING *`,
-          [sub]
-        );
-        return updateResult.rows[0];
-      }
-
-      // Create new auth subject
-      const createResult = await this.pool.query(
-        `INSERT INTO auth_subjects (sub, first_seen_at, last_seen_at, created_at, updated_at)
-         VALUES ($1, NOW(), NOW(), NOW(), NOW())
-         RETURNING *`,
-        [sub]
-      );
-
-      return createResult.rows[0];
-    } catch (error) {
-      console.error('Error upserting auth subject:', error);
-      throw error;
+      return updated[0];
     }
+
+    const created = await prisma.$queryRaw<AuthSubject[]>(
+      Prisma.sql`
+        INSERT INTO auth_subjects (sub, first_seen_at, last_seen_at, created_at, updated_at)
+        VALUES (${sub}, NOW(), NOW(), NOW(), NOW())
+        RETURNING *
+      `
+    );
+    return created[0];
   }
 
   /**
    * Get auth subject by sub claim.
    */
   async getAuthSubjectBySub(sub: string): Promise<AuthSubject | null> {
-    try {
-      const result = await this.pool.query(
-        'SELECT * FROM auth_subjects WHERE sub = $1',
-        [sub]
-      );
-
-      return result.rows[0] || null;
-    } catch (error) {
-      console.error('Error getting auth subject by sub:', error);
-      throw error;
-    }
+    const rows = await prisma.$queryRaw<AuthSubject[]>(
+      Prisma.sql`SELECT * FROM auth_subjects WHERE sub = ${sub}`
+    );
+    return rows[0] ?? null;
   }
 
   /**
    * Get auth subject by ID.
    */
   async getAuthSubjectById(id: number): Promise<AuthSubject | null> {
-    try {
-      const result = await this.pool.query(
-        'SELECT * FROM auth_subjects WHERE id = $1',
-        [id]
-      );
-
-      return result.rows[0] || null;
-    } catch (error) {
-      console.error('Error getting auth subject by id:', error);
-      throw error;
-    }
+    const rows = await prisma.$queryRaw<AuthSubject[]>(
+      Prisma.sql`SELECT * FROM auth_subjects WHERE id = ${id}`
+    );
+    return rows[0] ?? null;
   }
 
   /**
    * Link an auth subject to a doctor record by email.
    * Returns true if link was created/updated, false if doctor not found.
+   * Note: auth_subject_id is a legacy OIDC column not in schema.prisma;
+   * it is updated via $executeRaw.
    */
   async linkAuthSubjectToDoctor(
     authSubjectId: number,
     email: string
   ): Promise<boolean> {
-    try {
-      // Find doctor by email
-      const doctorResult = await this.pool.query(
-        'SELECT id FROM doctors WHERE email = $1',
-        [email]
-      );
+    const user = await prisma.user.findUnique({
+      where: { email },
+      select: { doctor: { select: { doctorId: true } } },
+    });
 
-      if (doctorResult.rows.length === 0) {
-        console.log(`No doctor found with email: ${email}`);
-        return false;
-      }
-
-      const doctorId = doctorResult.rows[0].id;
-
-      // Update doctor with auth_subject_id
-      await this.pool.query(
-        'UPDATE doctors SET auth_subject_id = $1 WHERE id = $2',
-        [authSubjectId, doctorId]
-      );
-
-      return true;
-    } catch (error) {
-      console.error('Error linking auth subject to doctor:', error);
+    if (!user?.doctor) {
+      console.log(`No doctor found with email: ${email}`);
       return false;
     }
+
+    await prisma.$executeRaw(
+      Prisma.sql`UPDATE doctor SET auth_subject_id = ${authSubjectId} WHERE doctor_id = ${user.doctor.doctorId}`
+    );
+    return true;
   }
 
   /**
@@ -133,76 +106,48 @@ export class AuthService {
     authSubjectId: number,
     email: string
   ): Promise<boolean> {
-    try {
-      // Find patient by email
-      const patientResult = await this.pool.query(
-        'SELECT id FROM patients WHERE email = $1',
-        [email]
-      );
+    const user = await prisma.user.findUnique({
+      where: { email },
+      select: { patient: { select: { id: true } } },
+    });
 
-      if (patientResult.rows.length === 0) {
-        console.log(`No patient found with email: ${email}`);
-        return false;
-      }
-
-      const patientId = patientResult.rows[0].id;
-
-      // Update patient with auth_subject_id
-      await this.pool.query(
-        'UPDATE patients SET auth_subject_id = $1 WHERE id = $2',
-        [authSubjectId, patientId]
-      );
-
-      return true;
-    } catch (error) {
-      console.error('Error linking auth subject to patient:', error);
+    if (!user?.patient) {
+      console.log(`No patient found with email: ${email}`);
       return false;
     }
+
+    await prisma.$executeRaw(
+      Prisma.sql`UPDATE patients SET auth_subject_id = ${authSubjectId} WHERE id = ${user.patient.id}`
+    );
+    return true;
   }
 
   /**
    * Get doctor record linked to an auth subject.
    */
-  async getDoctorByAuthSubject(authSubjectId: number): Promise<any | null> {
-    try {
-      const result = await this.pool.query(
-        'SELECT * FROM doctors WHERE auth_subject_id = $1',
-        [authSubjectId]
-      );
-
-      return result.rows[0] || null;
-    } catch (error) {
-      console.error('Error getting doctor by auth subject:', error);
-      throw error;
-    }
+  async getDoctorByAuthSubject(authSubjectId: number): Promise<unknown | null> {
+    const rows = await prisma.$queryRaw<unknown[]>(
+      Prisma.sql`SELECT * FROM doctor WHERE auth_subject_id = ${authSubjectId}`
+    );
+    return rows[0] ?? null;
   }
 
   /**
    * Get patient record linked to an auth subject.
    */
-  async getPatientByAuthSubject(authSubjectId: number): Promise<any | null> {
-    try {
-      const result = await this.pool.query(
-        'SELECT * FROM patients WHERE auth_subject_id = $1',
-        [authSubjectId]
-      );
-
-      return result.rows[0] || null;
-    } catch (error) {
-      console.error('Error getting patient by auth subject:', error);
-      throw error;
-    }
+  async getPatientByAuthSubject(authSubjectId: number): Promise<unknown | null> {
+    const rows = await prisma.$queryRaw<unknown[]>(
+      Prisma.sql`SELECT * FROM patients WHERE auth_subject_id = ${authSubjectId}`
+    );
+    return rows[0] ?? null;
   }
 
   /**
    * Delete an auth subject (cascades based on FK constraints).
    */
   async deleteAuthSubject(id: number): Promise<void> {
-    try {
-      await this.pool.query('DELETE FROM auth_subjects WHERE id = $1', [id]);
-    } catch (error) {
-      console.error('Error deleting auth subject:', error);
-      throw error;
-    }
+    await prisma.$executeRaw(
+      Prisma.sql`DELETE FROM auth_subjects WHERE id = ${id}`
+    );
   }
 }

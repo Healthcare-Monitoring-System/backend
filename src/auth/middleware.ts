@@ -6,15 +6,8 @@
 import { Request, Response, NextFunction } from 'express';
 import { SessionStore, SessionData } from './sessionStore';
 
-// Extend Express Request to include user context
-declare global {
-  namespace Express {
-    interface Request {
-      user?: SessionData;
-      sessionId?: string;
-    }
-  }
-}
+// user and sessionId are declared in src/middleware/auth.ts which is the active auth layer.
+// This file (OIDC/Keycloak flow) casts request assignments to avoid type conflicts.
 
 const SESSION_COOKIE_NAME = 'session_id';
 
@@ -48,8 +41,10 @@ export function createAuthenticationMiddleware(sessionStore: SessionStore) {
       }
 
       // Attach user info to request
-      req.user = session;
-      req.sessionId = sessionId;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (req as any).user = session;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (req as any).sessionId = sessionId;
 
       next();
     } catch (error) {
@@ -102,8 +97,10 @@ export function createRoleAuthorizationMiddleware(
       }
 
       // Attach user info to request
-      req.user = session;
-      req.sessionId = sessionId;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (req as any).user = session;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (req as any).sessionId = sessionId;
 
       next();
     } catch (error) {

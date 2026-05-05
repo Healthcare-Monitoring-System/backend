@@ -142,7 +142,7 @@ router.post('/register', async (req: Request, res: Response, next: NextFunction)
     const firstName = nameParts[0] ?? username;
     const lastName  = nameParts.slice(1).join(' ') || '-';
 
-    const newUser = await prisma.$transaction(async (tx) => {
+    const newUser = await prisma.$transaction(async (tx: import('@prisma/client').Prisma.TransactionClient) => {
       const u = await tx.user.create({
         data: { email: normalised, firstName, lastName, role: 'patient' },
       });
