@@ -75,6 +75,7 @@ router.post('/login', async (req: Request, res: Response, next: NextFunction) =>
         organizationId: user.organizationId?.toString() ?? undefined,
         contactNo:  user.contactNo ?? null,
         birthDay:   user.birthDay?.toISOString().split('T')[0] ?? null,
+        gender:     user.gender ?? null,
       },
       token,
     });
