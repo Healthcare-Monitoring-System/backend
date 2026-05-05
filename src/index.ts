@@ -18,7 +18,7 @@ import http from 'http';
 import { initSocket } from './lib/socket';
 import { errorHandler } from './middleware/errorHandler';
 
-import authRouter         from './routes/auth';
+import { createAuthRouter } from './routes/auth';
 import patientsRouter     from './routes/patients';
 import doctorsRouter      from './routes/doctors';
 import devicesRouter      from './routes/devices';
@@ -42,17 +42,30 @@ app.use(
   }),
 );
 
-const sessionStore = new InMemorySessionStore();
-
-
+// Apply middleware BEFORE routes
 app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true }));
+app.use(cookieParser());
+
+const sessionStore = new InMemorySessionStore();
+const authService = new AuthService();
+const authRouter = createAuthRouter(sessionStore, authService);
 
 app.get('/api/v1/', (_req, res) => {
   res.json({ ok: true, service: 'healthcare-backend', version: '1.0.0' });
 });
 
+// Initialize JWT verification
+try {
+    initJWKS(authConfig.keycloakUrl, authConfig.keycloakRealm);
+    console.log('JWKS client initialized');
+} catch (error) {
+    console.error('Failed to initialize JWKS:', error);
+    process.exit(1);
+}
+
 // ── Routes ────────────────────────────────────────────────────────────────────
-app.use('/api/v1/auth',          authRouter);
+app.use('/api/auth',          authRouter);
 app.use('/api/v1/patients',      patientsRouter);
 app.use('/api/v1/doctors',       doctorsRouter);
 app.use('/api/v1/devices',       devicesRouter);
@@ -66,25 +79,6 @@ app.use('/api/v1/users',         usersRouter);
 // Nested routes: /patients/:patientId/care-team and /patients/:patientId/notes
 app.use('/api/v1/patients/:patientId/care-team', careTeamRouter);
 app.use('/api/v1/patients/:patientId/notes',     clinicianNotesRouter);
-
-
-
-// Initialize auth service
-// const authService = new AuthService(dbPool);
-
-// Initialize JWT verification
-try {
-    initJWKS(authConfig.keycloakUrl, authConfig.keycloakRealm);
-    console.log('JWKS client initialized');
-} catch (error) {
-    console.error('Failed to initialize JWKS:', error);
-    process.exit(1);
-}
-
-// Middleware
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-app.use(cookieParser());
 
 // Create middleware instances
 const requireAuth = createAuthenticationMiddleware(sessionStore);

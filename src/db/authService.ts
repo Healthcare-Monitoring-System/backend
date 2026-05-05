@@ -34,7 +34,7 @@ export class AuthService {
       const updated = await prisma.$queryRaw<AuthSubject[]>(
         Prisma.sql`
           UPDATE auth_subjects
-          SET last_seen_at = NOW(), updated_at = NOW()
+          SET last_seen_at = NOW()
           WHERE sub = ${sub}
           RETURNING *
         `
@@ -44,8 +44,8 @@ export class AuthService {
 
     const created = await prisma.$queryRaw<AuthSubject[]>(
       Prisma.sql`
-        INSERT INTO auth_subjects (sub, first_seen_at, last_seen_at, created_at, updated_at)
-        VALUES (${sub}, NOW(), NOW(), NOW(), NOW())
+        INSERT INTO auth_subjects (sub, first_seen_at, last_seen_at)
+        VALUES (${sub}, NOW(), NOW())
         RETURNING *
       `
     );
