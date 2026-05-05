@@ -2,6 +2,184 @@
 
 A complete Node.js/Express implementation of OIDC login flow with Keycloak using PKCE, server-side sessions, role-based authorization, and database persistence.
 
+## 🚀 Production Deployment Status
+
+**Server**: 139.59.66.194 (DigitalOcean K3s) | **Namespace**: d2 | **Service**: backend-api:8000
+
+### Quick Verification
+```bash
+# SSH to server
+ssh root@139.59.66.194
+
+# Check backend pod status
+kubectl get pods -n d2 -l app=backend-api -o wide
+
+# View application logs
+kubectl logs -n d2 -l app=backend-api --tail=20
+
+# Test API health (from server)
+kubectl port-forward -n d2 svc/backend-api 8000:8000 &
+curl http://localhost:8000/health
+```
+
+**For comprehensive verification commands and troubleshooting, see the [Kubernetes Deployment](#-docker--kubernetes-deployment) section below.**
+
+
+## 🚀 Docker & Kubernetes Deployment
+
+### Docker Image
+- **Image Registry**: GHCR (GitHub Container Registry)
+- **Image Name**: `ghcr.io/healthcare-monitoring-system/backend`
+- **Repository**: https://github.com/Healthcare-Monitoring-System/backend
+- **Auto-build**: GitHub Actions workflow triggers on `main` branch push or tags
+
+### Kubernetes Deployment (Server: 139.59.66.194)
+The backend runs in the same Kubernetes cluster as `d2-data-intelligence` in namespace `d2`.
+
+**Deployment Info:**
+- **Namespace**: `d2`
+- **Service**: `backend-api` (ClusterIP)
+- **Port**: 8000
+- **Replicas**: 1 (configurable)
+- **Image Pull Policy**: Always
+
+### Verify Deployment on Server
+
+#### 1. SSH to the Server
+```bash
+ssh root@139.59.66.194
+```
+
+#### 2. Check Pod Status
+```bash
+# View backend pod
+kubectl get pods -n d2 -l app=backend-api
+
+# Expected output:
+# NAME                           READY   STATUS    RESTARTS   AGE
+# backend-api-6d7bf7b9bd-7mbgs   1/1     Running   0          2m
+```
+
+#### 3. Check Deployment & Service
+```bash
+# View deployment
+kubectl get deployment backend-api -n d2
+
+# View service
+kubectl get service backend-api -n d2
+
+# Expected output:
+# NAME          TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)    AGE
+# backend-api   ClusterIP   10.43.198.19    <none>        8000/TCP   162m
+```
+
+#### 4. Check Pod Logs
+```bash
+# View container logs
+kubectl logs -n d2 -l app=backend-api --tail=30
+
+# Expected output should show:
+# Database pool initialized
+# JWKS client initialized
+# Server running on http://localhost:8000
+```
+
+#### 5. Verify Pod Conditions
+```bash
+# Check pod is Ready
+kubectl describe pod -n d2 -l app=backend-api | grep -A 5 "Conditions:"
+
+# Expected: All conditions should be True (Ready, Initialized, etc.)
+```
+
+#### 6. Check Image Version
+```bash
+# View current image
+kubectl get deployment backend-api -n d2 -o jsonpath='{.spec.template.spec.containers[0].image}'
+
+# Expected: ghcr.io/healthcare-monitoring-system/backend:latest
+```
+
+#### 7. Test Pod Network Connectivity
+```bash
+# Port-forward to test locally
+kubectl port-forward -n d2 svc/backend-api 8000:8000 &
+
+# Test health endpoint (from your machine or server)
+curl http://localhost:8000/health
+
+# Expected: {"status":"ok"}
+```
+
+#### 8. Check Service Endpoints
+```bash
+# View endpoints (pod IPs that service routes to)
+kubectl get endpoints backend-api -n d2
+
+# Expected:
+# NAME          ENDPOINTS       AGE
+# backend-api   10.42.0.54:8000 162m
+```
+
+#### 9. Full Resource Overview
+```bash
+# View all backend resources
+kubectl get all -n d2 | grep backend
+
+# Should show: deployment, service, pod, replicaset
+```
+
+#### 10. Real-time Pod Monitoring
+```bash
+# Watch pod status in real-time
+kubectl get pods -n d2 -l app=backend-api -w
+```
+
+### Environment Variables (Container)
+The deployment pulls configuration from:
+- **ConfigMap**: `d2-config` (shared with d2-data-intelligence)
+- **Secret**: `d2-secrets` (shared with d2-data-intelligence)
+
+**Required env vars for backend:**
+- `DATABASE_URL` - PostgreSQL connection string
+- `KEYCLOAK_URL` - Keycloak server URL
+- `KEYCLOAK_REALM` - Keycloak realm name
+- `KEYCLOAK_CLIENT_ID` - OAuth client ID
+- `KEYCLOAK_CLIENT_SECRET` - OAuth client secret
+- `NODE_ENV` - Set to `production` for secure cookies
+
+See `infra/k8s/base/secret.example.yaml` for template.
+
+### Update Deployment
+If you need to redeploy or update the image:
+
+```bash
+# Trigger new build/push (push to main or create tag v*)
+cd backend
+git add .
+git commit -m "chore: update backend"
+git push origin main
+
+# GitHub Actions builds and pushes to GHCR automatically
+# Kubernetes will pull the new image (imagePullPolicy: Always)
+
+# Or manually restart pods:
+kubectl rollout restart deployment/backend-api -n d2
+
+# Monitor rollout:
+kubectl rollout status deployment/backend-api -n d2
+```
+
+### Check Image in GHCR
+```bash
+# List available tags (public package)
+curl -s https://ghcr.io/v2/healthcare-monitoring-system/backend/tags/list | jq .
+
+# Expected: {"name":"healthcare-monitoring-system/backend","tags":["latest","sha-abc123..."]}
+```
+
+---
+
 ## Features
 
 ✅ **OIDC/Keycloak Integration**

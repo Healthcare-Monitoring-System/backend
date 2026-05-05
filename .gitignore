@@ -1,5 +1,5 @@
-# dependencies
-node_modules/
+node_modules/*
+dist/
 
 # environment variables
 .env
@@ -30,3 +30,8 @@ coverage/
 
 # Prisma generated client (if output is customised outside node_modules)
 prisma/generated/
+# Benchmarking
+benchmarks/graphs
+
+# ignore additional files using core.excludesFile
+# https://git-scm.com/docs/gitignore
