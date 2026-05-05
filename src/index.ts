@@ -3,45 +3,57 @@
  * Sets up OIDC/PKCE authentication with Keycloak.
  */
 
-import express, { Express } from 'express';
 import cookieParser from 'cookie-parser';
-import { initializeDatabase, getDatabase, closeDatabase } from './db/client';
+import { closeDatabase } from './db/client';
 import { InMemorySessionStore } from './auth/sessionStore';
 import { initializeJWKS as initJWKS } from './auth/jwt';
 import { authConfig } from './auth/config';
 import { createAuthenticationMiddleware, createRoleAuthorizationMiddleware } from './auth/middleware';
 import { AuthService } from './db/authService';
-import { createAuthRouter } from './routes/auth';
-import { createDoctorsRouter } from './routes/doctors';
-import { createPatientsRouter } from './routes/patients';
-import { createAlertsRouter } from './routes/alerts';
-import { createDevicesRouter } from './routes/devices';
-import cors from 'cors';
 
-const app: Express = express();
+import 'dotenv/config';
+import express from 'express';
+import cors from 'cors';
+import http from 'http';
+import { initSocket } from './lib/socket';
+import { errorHandler } from './middleware/errorHandler';
+
+import { createAuthRouter } from './routes/auth';
+import patientsRouter     from './routes/patients';
+import doctorsRouter      from './routes/doctors';
+import devicesRouter      from './routes/devices';
+import alertsRouter       from './routes/alerts';
+import vitalsRouter       from './routes/vitals';
+import careTeamRouter     from './routes/careTeam';
+import organizationsRouter from './routes/organizations';
+import auditEventsRouter  from './routes/auditEvents';
+import assignReqRouter    from './routes/assignReq';
+import clinicianNotesRouter from './routes/clinicianNotes';
+import usersRouter         from './routes/users';
+
+const app = express();
 const port = process.env.PORT || 8000;
 
-app.use(cors({
-    origin: 'http://localhost:3000',
-    credentials: true
-}));
+// ── Middleware ───────────────────────────────────────────────────────────────
+app.use(
+  cors({
+    origin: process.env.CORS_ORIGIN ?? 'http://localhost:3000',
+    credentials: true,
+  }),
+);
 
+// Apply middleware BEFORE routes
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true }));
+app.use(cookieParser());
 
-// Initialize session store
 const sessionStore = new InMemorySessionStore();
+const authService = new AuthService();
+const authRouter = createAuthRouter(sessionStore, authService);
 
-// Initialize database pool
-let dbPool;
-try {
-    dbPool = initializeDatabase();
-    console.log('Database pool initialized');
-} catch (error) {
-    console.error('Failed to initialize database:', error);
-    process.exit(1);
-}
-
-// Initialize auth service
-const authService = new AuthService(dbPool);
+app.get('/api/v1/', (_req, res) => {
+  res.json({ ok: true, service: 'healthcare-backend', version: '1.0.0' });
+});
 
 // Initialize JWT verification
 try {
@@ -52,29 +64,26 @@ try {
     process.exit(1);
 }
 
-// Middleware
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-app.use(cookieParser());
+// ── Routes ────────────────────────────────────────────────────────────────────
+app.use('/api/auth',          authRouter);
+app.use('/api/v1/patients',      patientsRouter);
+app.use('/api/v1/doctors',       doctorsRouter);
+app.use('/api/v1/devices',       devicesRouter);
+app.use('/api/v1/alerts',        alertsRouter);
+app.use('/api/v1/vitals',        vitalsRouter);
+app.use('/api/v1/organizations', organizationsRouter);
+app.use('/api/v1/audit-events',  auditEventsRouter);
+app.use('/api/v1/assign-req',    assignReqRouter);
+app.use('/api/v1/users',         usersRouter);
+
+// Nested routes: /patients/:patientId/care-team and /patients/:patientId/notes
+app.use('/api/v1/patients/:patientId/care-team', careTeamRouter);
+app.use('/api/v1/patients/:patientId/notes',     clinicianNotesRouter);
 
 // Create middleware instances
 const requireAuth = createAuthenticationMiddleware(sessionStore);
 const requireRole = (roles: string[]) =>
     createRoleAuthorizationMiddleware(sessionStore, roles);
-
-// Health check endpoint
-app.get('/health', (req, res) => {
-    res.json({ status: 'ok' });
-});
-
-// Auth routes (public - no authentication required for login/callback)
-app.use('/api/auth', createAuthRouter(sessionStore, authService));
-
-// Application routes with auth
-app.use('/api/doctors', createDoctorsRouter(sessionStore, authService));
-app.use('/api/patients', createPatientsRouter(sessionStore, authService));
-app.use('/api/alerts', createAlertsRouter(sessionStore));
-app.use('/api/devices', createDevicesRouter(sessionStore));
 
 // Protected route example: GET /api/protected/me (requires authentication)
 app.get('/api/protected/me', requireAuth, (req, res) => {
@@ -84,64 +93,35 @@ app.get('/api/protected/me', requireAuth, (req, res) => {
     });
 });
 
-// Role-based protected route example: doctors only
-app.get('/api/protected/doctors/info', requireRole(['doctor', 'admin']), (req, res) => {
-    res.json({
-        success: true,
-        message: 'Doctor/admin only endpoint',
-        user: req.user,
-    });
+
+// ── Error handler (must be last) ──────────────────────────────────────────────
+app.use(errorHandler);
+
+// ── HTTP server + Socket.IO ───────────────────────────────────────────────────
+const server = http.createServer(app);
+initSocket(server);
+
+server.listen(port, () => {
+  console.log(`[server] Healthcare backend listening on http://localhost:${port}`);
+  console.log(`[server] API base: http://localhost:${port}/api/v1/`);
 });
 
-// Role-based protected route example: patients only
-app.get('/api/protected/patients/info', requireRole(['patient']), (req, res) => {
-    res.json({
-        success: true,
-        message: 'Patient only endpoint',
-        user: req.user,
-    });
-});
+// ── Graceful shutdown ─────────────────────────────────────────────────────────
+const shutdown = () => {
+  console.log('[server] Shutting down...');
+  server.close(() => process.exit(0));
+};
+process.on('SIGTERM', shutdown);
+process.on('SIGINT',  shutdown);
 
-// Error handling middleware
-app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
-    console.error('Unhandled error:', err);
-    res.status(500).json({
-        success: false,
-        message: 'Internal server error',
-        error: process.env.NODE_ENV === 'development' ? err.message : undefined,
-    });
-});
 
-// Start server
-const server = app.listen(port, () => {
-    console.log(`Server running on http://localhost:${port}`);
-    console.log(`OIDC/Keycloak endpoint: ${authConfig.keycloakUrl}/realms/${authConfig.keycloakRealm}`);
-    console.log('Auth endpoints:');
-    console.log('  GET  /api/auth/login');
-    console.log('  POST /api/auth/callback');
-    console.log('  POST /api/auth/logout');
-    console.log('  GET  /api/auth/me');
-});
 
-// Graceful shutdown
-async function shutdown(signal: string) {
-    console.log(`${signal} received, shutting down gracefully...`);
-
-    server.close(async () => {
-        sessionStore.destroy();
-        await closeDatabase();
-        console.log('Server shut down');
-        process.exit(0);
-    });
-
-    // Force shutdown after 10 seconds
-    setTimeout(() => {
-        console.error('Forced shutdown after timeout');
-        process.exit(1);
-    }, 10000);
-}
-
-process.on('SIGTERM', () => shutdown('SIGTERM'));
-process.on('SIGINT', () => shutdown('SIGINT'));
-
-export default app;
+// // Error handling middleware
+// app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+//     console.error('Unhandled error:', err);
+//     res.status(500).json({
+//         success: false,
+//         message: 'Internal server error',
+//         error: process.env.NODE_ENV === 'development' ? err.message : undefined,
+//     });
+// });

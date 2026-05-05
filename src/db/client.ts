@@ -1,49 +1,33 @@
 /**
- * PostgreSQL pool client initialization.
- * Establishes connection pool to Postgres database.
+ * Database client — Prisma edition.
+ * Exposes initializeDatabase / getDatabase / closeDatabase shims so that
+ * callers in index.ts don't need to change while still using the shared
+ * Prisma client (lib/prisma.ts) as the single connection pool.
  */
 
-import { Pool, PoolClient } from 'pg';
+import { prisma } from '../lib/prisma';
+import type { PrismaClient } from '@prisma/client';
 
-let pool: Pool | null = null;
+export { prisma };
 
-export function initializeDatabase(): Pool {
-  const dbUrl = process.env.DATABASE_URL;
-
-  if (!dbUrl) {
-    throw new Error('DATABASE_URL environment variable is required');
-  }
-
-  pool = new Pool({
-    connectionString: dbUrl,
-    max: parseInt(process.env.DB_POOL_MAX || '10', 10),
-    idleTimeoutMillis: parseInt(process.env.DB_IDLE_TIMEOUT || '30000', 10),
-    connectionTimeoutMillis: parseInt(process.env.DB_CONNECTION_TIMEOUT || '2000', 10),
-  });
-
-  pool.on('error', (err) => {
-    console.error('Unexpected error on idle client', err);
-  });
-
-  return pool;
+/**
+ * No-op: Prisma manages its own connection pool lazily on first query.
+ * Returns the shared Prisma client for backward-compat.
+ */
+export function initializeDatabase(): PrismaClient {
+  return prisma;
 }
 
 /**
- * Get the current database pool instance.
+ * Returns the shared Prisma client instance.
  */
-export function getDatabase(): Pool {
-  if (!pool) {
-    throw new Error('Database pool not initialized. Call initializeDatabase() first.');
-  }
-  return pool;
+export function getDatabase(): PrismaClient {
+  return prisma;
 }
 
 /**
- * Gracefully close all connections in the pool.
+ * Gracefully disconnects the Prisma client.
  */
 export async function closeDatabase(): Promise<void> {
-  if (pool) {
-    await pool.end();
-    pool = null;
-  }
+  await prisma.$disconnect();
 }

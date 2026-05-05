@@ -1,0 +1,298 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Organization {
+  id        BigInt   @id @default(autoincrement())
+  name      String
+  address   String?
+  phone     String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  users      User[]
+  doctors    Doctor[]
+  patients   Patient[]
+  assignReqs AssignReq[]
+
+  @@map("organizations")
+}
+
+model User {
+  id             BigInt      @id @default(autoincrement())
+  email          String      @unique
+  firstName      String      @map("first_name")
+  lastName       String      @map("last_name")
+  role           UserRole
+  avatarUrl      String?     @map("avatar_url")
+  organizationId BigInt?     @map("organization_id")
+  birthDay       DateTime?   @map("birth_day") @db.Date
+  contactNo      String?     @map("contact_no")
+  gender         GenderEnum?
+  isOnline       Boolean     @default(false) @map("is_online")
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization? @relation(fields: [organizationId], references: [id])
+  doctor       Doctor?
+  patient      Patient?
+  auditEvents  AuditEvent[]
+  assignReqs   AssignReq[]
+
+  @@index([organizationId], map: "ix_users_org")
+  @@index([role], map: "ix_users_role")
+  @@map("users")
+}
+
+model Doctor {
+  doctorId       BigInt  @id @default(autoincrement()) @map("doctor_id")
+  organizationId BigInt? @map("organization_id")
+  userId         BigInt  @unique @map("user_id")
+
+  user           User          @relation(fields: [userId], references: [id])
+  organization   Organization? @relation(fields: [organizationId], references: [id])
+  careTeams      CareTeam[]
+  clinicianNotes ClinicianNote[]
+
+  @@index([organizationId], map: "ix_doctor_org")
+  @@map("doctor")
+}
+
+model Patient {
+  id             BigInt       @id @default(autoincrement())
+  organizationId BigInt?      @map("organization_id")
+  userId         BigInt?      @unique @map("user_id")
+  admittedAt     DateTime?    @map("admitted_at") @db.Timestamptz(6)
+  dischargedAt   DateTime?    @map("discharged_at") @db.Timestamptz(6)
+  riskScore      Float?       @map("risk_score") @db.Real
+  overallStatus  VitalStatus? @map("overall_status")
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user               User?                    @relation(fields: [userId], references: [id])
+  organization       Organization?            @relation(fields: [organizationId], references: [id])
+  deviceAssignments  PatientDeviceAssignment[]
+  careTeam           CareTeam[]
+  alerts             Alert[]
+  clinicianNotes     ClinicianNote[]
+
+  @@index([organizationId], map: "ix_patients_org")
+  @@map("patients")
+}
+
+model Device {
+  deviceId         String               @id @map("device_id")
+  label            String?
+  hardwareModel    String?              @map("hardware_model")
+  firmwareVersion  String?              @map("firmware_version")
+  registeredAt     DateTime             @default(now()) @map("registered_at") @db.Timestamptz(6)
+  updatedAt        DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  meta             Json                 @default("{}")
+  batteryLevel     Int?                 @map("battery_level") @db.SmallInt
+  deviceType       DeviceTypeEnum       @default(multi_sensor) @map("device_type")
+  connectionStatus ConnectionStatusEnum @default(disconnected) @map("connection_status")
+
+  patientAssignments PatientDeviceAssignment[]
+  alerts             Alert[]
+
+  @@map("devices")
+}
+
+model PatientDeviceAssignment {
+  id        BigInt    @id @default(autoincrement())
+  patientId BigInt    @map("patient_id")
+  deviceId  String    @map("device_id")
+  validFrom DateTime  @default(now()) @map("valid_from") @db.Timestamptz(6)
+  validTo   DateTime? @map("valid_to") @db.Timestamptz(6)
+
+  patient Patient @relation(fields: [patientId], references: [id])
+  device  Device  @relation(fields: [deviceId], references: [deviceId])
+
+  @@map("patient_device_assignments")
+}
+
+model CareTeam {
+  id           BigInt           @id @default(autoincrement())
+  patientId    BigInt           @map("patient_id")
+  doctorId     BigInt           @map("doctor_id")
+  relationship CareRelationship @default(primary)
+  createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  patient Patient @relation(fields: [patientId], references: [id])
+  doctor  Doctor  @relation(fields: [doctorId], references: [doctorId])
+
+  @@unique([doctorId, patientId])
+  @@index([patientId], map: "ix_care_team_patient")
+  @@index([doctorId], map: "ix_care_team_doctor")
+  @@map("care_team")
+}
+
+model Alert {
+  id           BigInt       @id @default(autoincrement())
+  deviceId     String       @map("device_id")
+  patientId    BigInt?      @map("patient_id")
+  ts           DateTime     @db.Timestamptz(6)
+  pulse        Int?
+  bloodOxygen  Float?       @map("blood_oxygen") @db.Real
+  temperature  Float?       @db.Real
+  isFalling    Boolean      @default(false) @map("is_falling")
+  isMoving     Boolean      @default(false) @map("is_moving")
+  hrStatus     VitalStatus? @map("hr_status")
+  spo2Status   VitalStatus? @map("spo2_status")
+  tempStatus   VitalStatus? @map("temp_status")
+  reason       String
+  acknowledged Boolean      @default(false)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  device  Device   @relation(fields: [deviceId], references: [deviceId])
+  patient Patient? @relation(fields: [patientId], references: [id])
+
+  @@index([deviceId], map: "ix_alerts_device_ts")
+  @@map("alerts")
+}
+
+model ModelPrediction {
+  id                       BigInt   @id @default(autoincrement())
+  deviceId                 String   @map("device_id")
+  ts                       DateTime @default(now()) @db.Timestamptz(6)
+  modelName                String   @default("risk") @map("model_name")
+  modelVersion             String?  @map("model_version")
+  predictionHorizonMinutes Int      @default(0) @map("prediction_horizon_minutes")
+  riskScore                Float?   @map("risk_score") @db.Real
+  riskLevel                Int?     @map("risk_level")
+  probabilities            Json?
+  extra                    Json     @default("{}")
+  influxPointRef           String?  @map("influx_point_ref")
+  createdAt                DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("model_predictions")
+}
+
+model ModelRun {
+  id            BigInt    @id @default(autoincrement())
+  externalRunId String?   @unique @map("external_run_id")
+  modelName     String    @map("model_name")
+  modelVersion  String?   @map("model_version")
+  startedAt     DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
+  finishedAt    DateTime? @map("finished_at") @db.Timestamptz(6)
+  metrics       Json?
+  config        Json?
+  datasetRef    String?   @map("dataset_ref")
+  notes         String?
+
+  @@map("model_runs")
+}
+
+model ClinicianNote {
+  id        BigInt   @id @default(autoincrement())
+  patientId BigInt   @map("patient_id")
+  doctorId  BigInt?  @map("doctor_id")
+  note      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  patient Patient @relation(fields: [patientId], references: [id])
+  doctor  Doctor? @relation(fields: [doctorId], references: [doctorId])
+
+  @@map("clinician_notes")
+}
+
+model AuditEvent {
+  id           BigInt              @id @default(autoincrement())
+  ts           DateTime            @default(now()) @db.Timestamptz(6)
+  userId       BigInt?             @map("user_id")
+  action       AuditActionCategory @default(other)
+  actionDetail String              @default("") @map("action_detail")
+  actorRole    UserRole?           @map("actor_role")
+  payload      Json                @default("{}")
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@map("audit_events")
+}
+
+model AssignReq {
+  id        BigInt              @id @default(autoincrement())
+  userId    BigInt              @map("user_id")
+  orgId     BigInt              @map("org_id")
+  notes     String?
+  role      UserRole
+  status    AssignRequestStatus @default(pending)
+  createdAt DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  decidedAt DateTime?           @map("decided_at") @db.Timestamptz(6)
+
+  user         User         @relation(fields: [userId], references: [id])
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@map("assign_req")
+}
+
+enum UserRole {
+  doctor
+  patient
+  admin
+  h_admin
+
+  @@map("user_role")
+}
+
+enum VitalStatus {
+  normal
+  warning
+  critical
+
+  @@map("vital_status")
+}
+
+enum CareRelationship {
+  primary
+  consulting
+  covering
+
+  @@map("care_relationship")
+}
+
+enum DeviceTypeEnum {
+  multi_sensor
+  other
+
+  @@map("device_type_enum")
+}
+
+enum ConnectionStatusEnum {
+  connected
+  disconnected
+
+  @@map("connection_status_enum")
+}
+
+enum GenderEnum {
+  male
+  female
+
+  @@map("gender_enum")
+}
+
+enum AssignRequestStatus {
+  pending
+  approved
+  rejected
+
+  @@map("assign_request_status")
+}
+
+enum AuditActionCategory {
+  login
+  logout
+  read_phi
+  write_phi
+  config_change
+  alert_ack
+  other
+
+  @@map("audit_action_category")
+}
