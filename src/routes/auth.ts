@@ -64,7 +64,7 @@ export function createAuthRouter(
             throw new Error('No access token or ID token in response');
         }
 
-        const decodedToken = await verifyToken(access_token);
+        const decodedToken = await verifyToken(idToken);
         const claims = extractClaims(decodedToken);
         const primaryRole = getPrimaryRole(claims.roles);
         if (!ROLE_HOME[primaryRole]) {
