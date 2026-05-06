@@ -111,5 +111,6 @@ export function getPrimaryRole(roles: string[]): string {
   if (roles.includes('doctor')) return 'doctor';
   if (roles.includes('medical')) return 'medical';
   if (roles.includes('patient')) return 'patient';
+  if (roles.includes('unapproved')) return 'unapproved';
   return 'user'; // Default role
 }

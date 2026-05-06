@@ -23,6 +23,7 @@ const ROLE_HOME: Record<string, string> = {
     patient: '/patient/dashboard',
     admin: '/admin/dashboard',
     h_admin: '/h-admin/dashboard',
+    unapproved: '/unapproved/info',
 };
 
 export function createAuthRouter(
@@ -64,9 +65,8 @@ export function createAuthRouter(
             throw new Error('No access token or ID token in response');
         }
 
-        const decodedToken = await verifyToken(idToken);
+        const decodedToken = await verifyToken(access_token);
         const claims = extractClaims(decodedToken);
-        console.log('User claims from token:', claims);
         const primaryRole = getPrimaryRole(claims.roles);
         if (!ROLE_HOME[primaryRole]) {
             throw new Error(`No supported application role found in Keycloak token. Roles: ${claims.roles.join(', ') || 'none'}`);
