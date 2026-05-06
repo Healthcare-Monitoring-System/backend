@@ -66,6 +66,7 @@ export function createAuthRouter(
 
         const decodedToken = await verifyToken(idToken);
         const claims = extractClaims(decodedToken);
+        console.log('User claims from token:', claims);
         const primaryRole = getPrimaryRole(claims.roles);
         if (!ROLE_HOME[primaryRole]) {
             throw new Error(`No supported application role found in Keycloak token. Roles: ${claims.roles.join(', ') || 'none'}`);
@@ -94,8 +95,11 @@ export function createAuthRouter(
         const sessionData = {
             sub: claims.sub,
             role: primaryRole,
+            roles: claims.roles,
             preferred_username: claims.preferred_username,
             name: claims.name,
+            given_name: claims.given_name,
+            family_name: claims.family_name,
             email: claims.email,
             access_token,
             refresh_token,
@@ -124,8 +128,11 @@ export function createAuthRouter(
             user: {
                 sub: claims.sub,
                 role: primaryRole,
+                roles: claims.roles,
                 preferred_username: claims.preferred_username,
                 name: claims.name,
+                given_name: claims.given_name,
+                family_name: claims.family_name,
                 email: claims.email,
             },
         };
@@ -281,8 +288,11 @@ export function createAuthRouter(
             user: {
                 sub: session.sub,
                 role: session.role,
+                roles: session.roles,
                 preferred_username: session.preferred_username,
                 name: session.name,
+                given_name: session.given_name,
+                family_name: session.family_name,
                 email: session.email,
                 auth_subject_id: session.auth_subject_id,
             },

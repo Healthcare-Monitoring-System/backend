@@ -6,8 +6,11 @@
 export interface SessionData {
   sub: string; // OIDC subject
   role: string; // User role (patient, doctor, admin, etc.)
+  roles: string[]; // All roles from the token
   preferred_username: string;
   name: string;
+  given_name?: string;
+  family_name?: string;
   email: string;
   access_token: string;
   refresh_token?: string;

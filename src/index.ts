@@ -19,6 +19,7 @@ import { initSocket } from './lib/socket';
 import { errorHandler } from './middleware/errorHandler';
 
 import { createAuthRouter } from './routes/auth';
+import { createAdminRouter } from './routes/admin';
 import patientsRouter     from './routes/patients';
 import doctorsRouter      from './routes/doctors';
 import devicesRouter      from './routes/devices';
@@ -50,6 +51,7 @@ app.use(cookieParser());
 const sessionStore = new InMemorySessionStore();
 const authService = new AuthService();
 const authRouter = createAuthRouter(sessionStore, authService);
+const adminRouter = createAdminRouter(authService);
 
 app.get('/api/v1/', (_req, res) => {
   res.json({ ok: true, service: 'healthcare-backend', version: '1.0.0' });
@@ -75,6 +77,7 @@ app.use('/api/v1/organizations', organizationsRouter);
 app.use('/api/v1/audit-events',  auditEventsRouter);
 app.use('/api/v1/assign-req',    assignReqRouter);
 app.use('/api/v1/users',         usersRouter);
+app.use('/api/v1/admin',         adminRouter);
 
 // Nested routes: /patients/:patientId/care-team and /patients/:patientId/notes
 app.use('/api/v1/patients/:patientId/care-team', careTeamRouter);

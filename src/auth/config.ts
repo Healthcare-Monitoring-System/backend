@@ -8,6 +8,8 @@ export interface AuthConfig {
   keycloakRealm: string;
   clientId: string;
   clientSecret: string;
+  adminClientId: string;
+  adminClientSecret: string;
   redirectUri: string;
   sessionMaxAge: number; // in seconds
   secureCookie: boolean; // Use secure flag for cookies in production
@@ -18,6 +20,8 @@ export function loadAuthConfig(): AuthConfig {
   const keycloakRealm = process.env.KEYCLOAK_REALM || 'master';
   const clientId = process.env.KEYCLOAK_CLIENT_ID || '';
   const clientSecret = process.env.KEYCLOAK_CLIENT_SECRET || '';
+  const adminClientId = process.env.KEYCLOAK_ADMIN_CLIENT_ID || clientId;
+  const adminClientSecret = process.env.KEYCLOAK_ADMIN_CLIENT_SECRET || clientSecret;
   const redirectUri = process.env.KEYCLOAK_REDIRECT_URI || 'http://localhost:3000/api/auth/callback';
   const sessionMaxAge = parseInt(process.env.SESSION_MAX_AGE || '86400', 10); // 24 hours default
   const secureCookie = process.env.NODE_ENV === 'production' || process.env.SECURE_COOKIE === 'true';
@@ -33,6 +37,8 @@ export function loadAuthConfig(): AuthConfig {
     keycloakRealm,
     clientId,
     clientSecret,
+    adminClientId,
+    adminClientSecret,
     redirectUri,
     sessionMaxAge,
     secureCookie,
