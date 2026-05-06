@@ -18,11 +18,118 @@ import {
 import { AuthService } from '../db/authService';
 import { stringify } from 'qs';
 
+const ROLE_HOME: Record<string, string> = {
+    doctor: '/doctor/dashboard',
+    patient: '/patient/dashboard',
+    admin: '/admin/dashboard',
+    h_admin: '/h-admin/dashboard',
+};
+
 export function createAuthRouter(
     sessionStore: SessionStore,
     authService: AuthService
 ): Router {
     const router = Router();
+
+    async function completeCallback(code: string, state: string, res: Response) {
+        const pkceData = await sessionStore.getPKCEData(state);
+        if (!pkceData) {
+            throw new Error('Invalid or expired state');
+        }
+
+        await sessionStore.deletePKCEData(state);
+
+        const tokenUrl = `${authConfig.keycloakUrl}/realms/${authConfig.keycloakRealm}/protocol/openid-connect/token`;
+        const tokenResponse = await axios.post(tokenUrl, stringify({
+            grant_type: 'authorization_code',
+            client_id: authConfig.clientId,
+            client_secret: authConfig.clientSecret,
+            code,
+            redirect_uri: authConfig.redirectUri,
+            code_verifier: pkceData.code_verifier,
+        }), {
+            headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+            },
+        });
+
+        const {
+            access_token,
+            refresh_token,
+            id_token: idToken,
+            expires_in,
+        } = tokenResponse.data;
+
+        if (!access_token || !idToken) {
+            throw new Error('No access token or ID token in response');
+        }
+
+        const decodedToken = await verifyToken(idToken);
+        const claims = extractClaims(decodedToken);
+        const primaryRole = getPrimaryRole(claims.roles);
+        if (!ROLE_HOME[primaryRole]) {
+            throw new Error(`No supported application role found in Keycloak token. Roles: ${claims.roles.join(', ') || 'none'}`);
+        }
+
+        let authSubject;
+        try {
+            authSubject = await authService.upsertAuthSubject(claims.sub);
+        } catch (dbError) {
+            console.error('Database error upserting auth subject:', dbError);
+        }
+
+        if (authSubject) {
+            try {
+                if (primaryRole === 'doctor' || primaryRole === 'medical' || primaryRole === 'admin') {
+                    await authService.linkAuthSubjectToDoctor(authSubject.id, claims.email);
+                } else if (primaryRole === 'patient') {
+                    await authService.linkAuthSubjectToPatient(authSubject.id, claims.email);
+                }
+            } catch (linkError) {
+                console.error('Error linking auth subject:', linkError);
+            }
+        }
+
+        const sessionId = randomBytes(32).toString('hex');
+        const sessionData = {
+            sub: claims.sub,
+            role: primaryRole,
+            preferred_username: claims.preferred_username,
+            name: claims.name,
+            email: claims.email,
+            access_token,
+            refresh_token,
+            id_token: idToken,
+            auth_subject_id: authSubject?.id,
+            expires_at: Date.now() + expires_in * 1000,
+        };
+
+        await sessionStore.setSession(sessionId, sessionData);
+        setSessionCookie(res, sessionId, authConfig.sessionMaxAge, authConfig.secureCookie);
+        res.clearCookie('auth-token', {
+            secure: authConfig.secureCookie,
+            sameSite: 'lax',
+            path: '/',
+        });
+        res.cookie('auth-role', primaryRole, {
+            httpOnly: false,
+            secure: authConfig.secureCookie,
+            sameSite: 'lax',
+            maxAge: authConfig.sessionMaxAge * 1000,
+            path: '/',
+        });
+
+        return {
+            sessionId,
+            user: {
+                sub: claims.sub,
+                role: primaryRole,
+                preferred_username: claims.preferred_username,
+                name: claims.name,
+                email: claims.email,
+            },
+        };
+    }
 
     /**
      * GET /api/auth/login
@@ -63,11 +170,25 @@ export function createAuthRouter(
         }
     });
 
-    /**
-     * POST /api/auth/callback
-     * Handles OIDC callback from Keycloak.
-     * Accepts { code, state } and exchanges for tokens.
-     */
+    router.get('/callback', async (req: Request, res: Response) => {
+        try {
+            const code = typeof req.query.code === 'string' ? req.query.code : '';
+            const state = typeof req.query.state === 'string' ? req.query.state : '';
+
+            if (!code || !state) {
+                return res.redirect(`${process.env.FRONTEND_URL || 'http://127.0.0.1:3000'}/login?auth=missing`);
+            }
+
+            const { user } = await completeCallback(code, state, res);
+            const frontendUrl = process.env.FRONTEND_URL || 'http://127.0.0.1:3000';
+            res.redirect(`${frontendUrl}${ROLE_HOME[user.role] ?? '/login'}`);
+        } catch (error) {
+            console.error('Callback redirect error:', error);
+            const frontendUrl = process.env.FRONTEND_URL || 'http://127.0.0.1:3000';
+            res.redirect(`${frontendUrl}/login?auth=failed`);
+        }
+    });
+
     router.post('/callback', async (req: Request, res: Response) => {
         try {
             const { code, state } = req.body;
@@ -79,118 +200,12 @@ export function createAuthRouter(
                 });
             }
 
-            // Validate state and retrieve PKCE data
-            const pkceData = await sessionStore.getPKCEData(state);
-            if (!pkceData) {
-                return res.status(400).json({
-                    success: false,
-                    message: 'Invalid or expired state',
-                });
-            }
-
-            // Clean up PKCE data after retrieval
-            await sessionStore.deletePKCEData(state);
-
-            // Exchange code for tokens
-            const tokenUrl = `${authConfig.keycloakUrl}/realms/${authConfig.keycloakRealm}/protocol/openid-connect/token`;
-
-            const tokenResponse = await axios.post(tokenUrl, stringify({
-                grant_type: 'authorization_code',
-                client_id: authConfig.clientId,
-                client_secret: authConfig.clientSecret,
-                code,
-                redirect_uri: authConfig.redirectUri,
-                code_verifier: pkceData.code_verifier,
-            }), {
-                headers: {
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                },
-            });
-
-            const {
-                access_token,
-                refresh_token,
-                id_token: idToken,
-                expires_in,
-            } = tokenResponse.data;
-
-            if (!access_token || !idToken) {
-                return res.status(400).json({
-                    success: false,
-                    message: 'No access token or ID token in response',
-                });
-            }
-
-            // Verify and decode ID token
-            let decodedToken;
-            try {
-                decodedToken = await verifyToken(idToken);
-            } catch (error) {
-                console.error('Token verification error:', error);
-                return res.status(401).json({
-                    success: false,
-                    message: 'Token verification failed',
-                });
-            }
-
-            // Extract user claims
-            const claims = extractClaims(decodedToken);
-            const primaryRole = getPrimaryRole(claims.roles);
-
-            // Upsert auth subject in database
-            let authSubject;
-            try {
-                authSubject = await authService.upsertAuthSubject(claims.sub);
-            } catch (dbError) {
-                console.error('Database error upserting auth subject:', dbError);
-                // Continue with session even if DB fails, but log it
-            }
-
-            // Link auth subject to doctor/patient based on role
-            if (authSubject) {
-                try {
-                    if (primaryRole === 'doctor' || primaryRole === 'medical' || primaryRole === 'admin') {
-                        await authService.linkAuthSubjectToDoctor(authSubject.id, claims.email);
-                    } else if (primaryRole === 'patient') {
-                        await authService.linkAuthSubjectToPatient(authSubject.id, claims.email);
-                    }
-                } catch (linkError) {
-                    // Log but don't fail - linking can happen later
-                    console.error('Error linking auth subject:', linkError);
-                }
-            }
-
-            // Create session
-            const sessionId = randomBytes(32).toString('hex');
-            const sessionData = {
-                sub: claims.sub,
-                role: primaryRole,
-                preferred_username: claims.preferred_username,
-                name: claims.name,
-                email: claims.email,
-                access_token,
-                refresh_token,
-                id_token: idToken,
-                auth_subject_id: authSubject?.id,
-                expires_at: Date.now() + expires_in * 1000,
-            };
-
-            await sessionStore.setSession(sessionId, sessionData);
-
-            // Set session cookie
-            setSessionCookie(res, sessionId, authConfig.sessionMaxAge, authConfig.secureCookie);
+            const result = await completeCallback(code, state, res);
 
             // Return session details to frontend
             res.json({
                 success: true,
-                sessionId,
-                user: {
-                    sub: claims.sub,
-                    role: primaryRole,
-                    preferred_username: claims.preferred_username,
-                    name: claims.name,
-                    email: claims.email,
-                },
+                ...result,
             });
         } catch (error) {
             console.error('Callback error:', error);
@@ -218,11 +233,11 @@ export function createAuthRouter(
             }
 
             clearSessionCookie(res);
+            res.clearCookie('auth-token');
+            res.clearCookie('auth-role');
 
-
-            const baseUrl = process.env.KEYCLOAK_SERVER_URL || 'http://localhost:8080/';
-            const keycloakLogout = `${baseUrl}realms/HealthCare/protocol/openid-connect/logout`;
-            const postLogoutRedirect = process.env.POST_LOGOUT_REDIRECT_URI || 'http://localhost:3000/';
+            const keycloakLogout = `${authConfig.keycloakUrl}/realms/${authConfig.keycloakRealm}/protocol/openid-connect/logout`;
+            const postLogoutRedirect = process.env.POST_LOGOUT_REDIRECT_URI || 'http://localhost:3000/login';
 
             const params = new URLSearchParams({
                 post_logout_redirect_uri: postLogoutRedirect,
@@ -250,8 +265,11 @@ export function createAuthRouter(
      * Returns current user session info.
      * Should be protected by authentication middleware.
      */
-    router.get('/me', (req: Request, res: Response) => {
-        if (!req.user) {
+    router.get('/me', async (req: Request, res: Response) => {
+        const sessionId = getSessionId(req);
+        const session = sessionId ? await sessionStore.getSession(sessionId) : null;
+
+        if (!session) {
             return res.status(401).json({
                 success: false,
                 message: 'Unauthorized',
@@ -261,12 +279,12 @@ export function createAuthRouter(
         res.json({
             success: true,
             user: {
-                sub: req.user.sub,
-                role: req.user.role,
-                preferred_username: req.user.preferred_username,
-                name: req.user.name,
-                email: req.user.email,
-                auth_subject_id: req.user.auth_subject_id,
+                sub: session.sub,
+                role: session.role,
+                preferred_username: session.preferred_username,
+                name: session.name,
+                email: session.email,
+                auth_subject_id: session.auth_subject_id,
             },
         });
     });

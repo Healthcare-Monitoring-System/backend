@@ -3,6 +3,7 @@
  * Sets up OIDC/PKCE authentication with Keycloak.
  */
 
+import 'dotenv/config';
 import cookieParser from 'cookie-parser';
 import { closeDatabase } from './db/client';
 import { InMemorySessionStore } from './auth/sessionStore';
@@ -11,7 +12,6 @@ import { authConfig } from './auth/config';
 import { createAuthenticationMiddleware, createRoleAuthorizationMiddleware } from './auth/middleware';
 import { AuthService } from './db/authService';
 
-import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import http from 'http';
