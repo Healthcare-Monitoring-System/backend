@@ -233,7 +233,8 @@ export function createAuthRouter(
             }
 
             clearSessionCookie(res);
-
+            res.clearCookie('auth-token');
+            res.clearCookie('auth-role');
 
             const keycloakLogout = `${authConfig.keycloakUrl}/realms/${authConfig.keycloakRealm}/protocol/openid-connect/logout`;
             const postLogoutRedirect = process.env.POST_LOGOUT_REDIRECT_URI || 'http://localhost:3000/login';
