@@ -176,7 +176,7 @@ export function createAuthRouter(
             const state = typeof req.query.state === 'string' ? req.query.state : '';
 
             if (!code || !state) {
-                return res.redirect(`${process.env.POST_LOGOUT_REDIRECT_URI || 'http://127.0.0.1:3000/login'}?auth=missing`);
+                return res.redirect(`${process.env.FRONTEND_URL || 'http://127.0.0.1:3000'}/login?auth=missing`);
             }
 
             const { user } = await completeCallback(code, state, res);
