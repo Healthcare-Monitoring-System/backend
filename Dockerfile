@@ -1,10 +1,13 @@
 FROM node:20-alpine AS builder
 WORKDIR /app
 
-# Install dependencies and build
+# Install dependencies (copy prisma schema first so postinstall & generate can run)
 COPY package.json package-lock.json* ./
+COPY prisma ./prisma
 RUN npm ci
 COPY . .
+# Generate Prisma client types before TypeScript compilation
+RUN npx prisma generate
 RUN npm run build
 
 FROM node:20-alpine AS runner
