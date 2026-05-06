@@ -10,6 +10,8 @@
 
 import { prisma } from '../lib/prisma';
 import { Prisma } from '@prisma/client';
+import axios from 'axios';
+import { authConfig } from '../auth/config';
 
 export interface AuthSubject {
   id: number;
@@ -20,7 +22,166 @@ export interface AuthSubject {
   updated_at: string;
 }
 
+interface KeycloakRoleRepresentation {
+  id: string;
+  name: string;
+  description?: string;
+  composite?: boolean;
+  clientRole?: boolean;
+  containerId?: string;
+}
+
 export class AuthService {
+  private async getKeycloakAdminAccessToken(): Promise<string> {
+    if (!authConfig.adminClientId || !authConfig.adminClientSecret) {
+      throw new Error('Keycloak admin client credentials are not configured');
+    }
+
+    const tokenUrl = `${authConfig.keycloakUrl}/realms/${authConfig.keycloakRealm}/protocol/openid-connect/token`;
+    const response = await axios.post(
+      tokenUrl,
+      new URLSearchParams({
+        grant_type: 'client_credentials',
+        client_id: authConfig.adminClientId,
+        client_secret: authConfig.adminClientSecret,
+      }).toString(),
+      {
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+      }
+    );
+
+    if (!response.data?.access_token) {
+      throw new Error('Failed to obtain Keycloak admin access token');
+    }
+
+    return response.data.access_token as string;
+  }
+
+  private async getKeycloakUserBySub(sub: string): Promise<{ id: string; username?: string } | null> {
+    const accessToken = await this.getKeycloakAdminAccessToken();
+    const userUrl = `${authConfig.keycloakUrl}/admin/realms/${authConfig.keycloakRealm}/users/${encodeURIComponent(sub)}`;
+
+    try {
+      const response = await axios.get(userUrl, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+      return response.data as { id: string; username?: string };
+    } catch (error) {
+      if (axios.isAxiosError(error) && error.response?.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  private async getRealmRoleRepresentation(roleName: string): Promise<KeycloakRoleRepresentation> {
+    const accessToken = await this.getKeycloakAdminAccessToken();
+    const roleUrl = `${authConfig.keycloakUrl}/admin/realms/${authConfig.keycloakRealm}/roles/${encodeURIComponent(roleName)}`;
+    const response = await axios.get(roleUrl, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+
+    return response.data as KeycloakRoleRepresentation;
+  }
+
+  private async getCurrentRealmRoles(userId: string): Promise<KeycloakRoleRepresentation[]> {
+    const accessToken = await this.getKeycloakAdminAccessToken();
+    const rolesUrl = `${authConfig.keycloakUrl}/admin/realms/${authConfig.keycloakRealm}/users/${encodeURIComponent(userId)}/role-mappings/realm`;
+    const response = await axios.get(rolesUrl, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+
+    return (response.data as KeycloakRoleRepresentation[]) || [];
+  }
+
+  private async addRealmRoles(userId: string, roleNames: string[]): Promise<void> {
+    if (roleNames.length === 0) {
+      return;
+    }
+
+    const accessToken = await this.getKeycloakAdminAccessToken();
+    const roles = await Promise.all(roleNames.map((roleName) => this.getRealmRoleRepresentation(roleName)));
+    const rolesUrl = `${authConfig.keycloakUrl}/admin/realms/${authConfig.keycloakRealm}/users/${encodeURIComponent(userId)}/role-mappings/realm`;
+
+    await axios.post(rolesUrl, roles, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+    });
+  }
+
+  private async removeRealmRoles(userId: string, roleNames: string[]): Promise<void> {
+    if (roleNames.length === 0) {
+      return;
+    }
+
+    const accessToken = await this.getKeycloakAdminAccessToken();
+    const currentRoles = await this.getCurrentRealmRoles(userId);
+    const rolesToRemove = currentRoles.filter((role) => roleNames.includes(role.name));
+
+    if (rolesToRemove.length === 0) {
+      return;
+    }
+
+    const rolesUrl = `${authConfig.keycloakUrl}/admin/realms/${authConfig.keycloakRealm}/users/${encodeURIComponent(userId)}/role-mappings/realm`;
+    await axios.delete(rolesUrl, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      data: rolesToRemove,
+    });
+  }
+
+  async setKeycloakUserRolesBySub(sub: string, roleNames: string[]): Promise<void> {
+    const user = await this.getKeycloakUserBySub(sub);
+    if (!user) {
+      throw new Error(`Keycloak user not found for sub: ${sub}`);
+    }
+
+    const uniqueRoleNames = [...new Set(roleNames)].filter(Boolean);
+    const currentRoles = await this.getCurrentRealmRoles(user.id);
+    const currentRoleNames = new Set(currentRoles.map((role) => role.name));
+    const desiredRoleNames = new Set(uniqueRoleNames);
+
+    const rolesToAdd = uniqueRoleNames.filter((roleName) => !currentRoleNames.has(roleName));
+    const rolesToRemove = currentRoles
+      .map((role) => role.name)
+      .filter((roleName) => !desiredRoleNames.has(roleName));
+
+    await this.addRealmRoles(user.id, rolesToAdd);
+    await this.removeRealmRoles(user.id, rolesToRemove);
+  }
+
+  async addKeycloakUserRolesBySub(sub: string, roleNames: string[]): Promise<void> {
+    const user = await this.getKeycloakUserBySub(sub);
+    if (!user) {
+      throw new Error(`Keycloak user not found for sub: ${sub}`);
+    }
+
+    const uniqueRoleNames = [...new Set(roleNames)].filter(Boolean);
+    await this.addRealmRoles(user.id, uniqueRoleNames);
+  }
+
+  async removeKeycloakUserRolesBySub(sub: string, roleNames: string[]): Promise<void> {
+    const user = await this.getKeycloakUserBySub(sub);
+    if (!user) {
+      throw new Error(`Keycloak user not found for sub: ${sub}`);
+    }
+
+    const uniqueRoleNames = [...new Set(roleNames)].filter(Boolean);
+    await this.removeRealmRoles(user.id, uniqueRoleNames);
+  }
+
   /**
    * Upsert an auth subject by sub claim.
    * Returns the auth_subject record.
