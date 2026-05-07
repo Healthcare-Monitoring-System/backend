@@ -205,7 +205,7 @@ export function createAdminRouter(authService: AuthService): Router {
 
       // Link auth subject
       const authSubject = await authService.upsertAuthSubject(sub);
-      if (body.role === 'doctor' || body.role === 'medical') {
+      if (body.role === 'doctor') {
           await authService.linkAuthSubjectToDoctor(authSubject.id, newUser.email);
       } else if (body.role === 'patient') {
           await authService.linkAuthSubjectToPatient(authSubject.id, newUser.email);
