@@ -53,6 +53,25 @@ spec:
               value: "https://medipulse.life"
             - name: FRONTEND_URL
               value: "https://medipulse.life"
+            - name: KEYCLOAK_URL
+              value: "http://52.77.254.88:30080"
+            - name: KEYCLOAK_REALM
+              value: "HealthCare"
+            - name: KEYCLOAK_CLIENT_ID
+              value: "medicare"
+            - name: KEYCLOAK_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: d2-secrets
+                  key: KEYCLOAK_CLIENT_SECRET
+            - name: KEYCLOAK_REDIRECT_URI
+              value: "https://api.medipulse.life/api/auth/callback"
+            - name: SESSION_MAX_AGE
+              value: "86400"
+            - name: SECURE_COOKIE
+              value: "true"
+            - name: NODE_ENV
+              value: "production"
           readinessProbe:
             httpGet:
               path: /api/v1/
