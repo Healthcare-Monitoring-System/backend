@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Database service layer for authentication and identity operations.
  * Handles CRUD operations on auth_subjects, doctors, and patients.
  *
@@ -180,6 +180,55 @@ export class AuthService {
 
     const uniqueRoleNames = [...new Set(roleNames)].filter(Boolean);
     await this.removeRealmRoles(user.id, uniqueRoleNames);
+  }
+
+  async createKeycloakUser(payload: any): Promise<string> {
+    const accessToken = await this.getKeycloakAdminAccessToken();
+    const usersUrl = `${authConfig.keycloakUrl}/admin/realms/${authConfig.keycloakRealm}/users`;
+
+    try {
+      await axios.post(
+        usersUrl,
+        {
+          username: payload.email,
+          email: payload.email,
+          firstName: payload.firstName,
+          lastName: payload.lastName,
+          enabled: true,
+          credentials: [
+            {
+              type: 'password',
+              value: payload.password,
+              temporary: false,
+            },
+          ],
+        },
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+        }
+      );
+    } catch (e: any) {
+      if (e.response?.status === 409) {
+        throw new Error('User already exists in Keycloak');
+      }
+      throw e;
+    }
+
+    const usersListUrl = `${authConfig.keycloakUrl}/admin/realms/${authConfig.keycloakRealm}/users?username=${encodeURIComponent(payload.email)}&exact=true`;
+    const response = await axios.get(usersListUrl, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+    
+    if (response.data && response.data.length > 0) {
+      return response.data[0].id;
+    }
+    
+    throw new Error('Failed to retrieve Keycloak user after creation');
   }
 
   /**

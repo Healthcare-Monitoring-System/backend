@@ -81,11 +81,12 @@ export function createAuthRouter(
 
         if (authSubject) {
             try {
-                if (primaryRole === 'doctor' || primaryRole === 'medical' || primaryRole === 'admin') {
+                if (primaryRole === 'doctor' || primaryRole === 'medical') {
                     await authService.linkAuthSubjectToDoctor(authSubject.id, claims.email);
                 } else if (primaryRole === 'patient') {
                     await authService.linkAuthSubjectToPatient(authSubject.id, claims.email);
                 }
+                // admin and h_admin roles don't need linking - they're system/organization admins
             } catch (linkError) {
                 console.error('Error linking auth subject:', linkError);
             }
@@ -124,6 +125,8 @@ export function createAuthRouter(
             maxAge: authConfig.sessionMaxAge * 1000,
             path: '/',
         });
+
+        console.log(`[Auth] Session created for ${primaryRole}: ${sessionId.slice(0, 8)}...`);
 
         return {
             sessionId,
@@ -190,9 +193,10 @@ export function createAuthRouter(
 
             const { user } = await completeCallback(code, state, res);
             const frontendUrl = process.env.FRONTEND_URL || 'http://127.0.0.1:3000';
+            console.log(`[Auth] GET /callback: Redirecting ${user.role} to ${ROLE_HOME[user.role]}`);
             res.redirect(`${frontendUrl}${ROLE_HOME[user.role] ?? '/login'}`);
         } catch (error) {
-            console.error('Callback redirect error:', error);
+            console.error('[Auth] Callback redirect error:', error);
             const frontendUrl = process.env.FRONTEND_URL || 'http://127.0.0.1:3000';
             res.redirect(`${frontendUrl}/login?auth=failed`);
         }
@@ -283,8 +287,15 @@ export function createAuthRouter(
      * Should be protected by authentication middleware.
      */
     router.get('/me', async (req: Request, res: Response) => {
-        const sessionId = getSessionId(req);
-        const session = sessionId ? await sessionStore.getSession(sessionId) : null;
+        let sessionId = getSessionId(req);
+        let session = sessionId ? await sessionStore.getSession(sessionId) : null;
+
+        if (!session && req.cookies['auth-token']) {
+            sessionId = req.cookies['auth-token'];
+            if (sessionId) {
+                session = await sessionStore.getSession(sessionId);
+            }
+        }
 
         if (!session) {
             clearSessionCookie(res);
