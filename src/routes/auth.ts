@@ -230,48 +230,34 @@ export function createAuthRouter(
     });
 
     /**
-     * POST /api/auth/logout
-     * Clears session and cookie.
+     * GET /api/auth/logout
+     * Clears session cookies and redirects to Keycloak to clear SSO session.
+     * Keycloak will then redirect back to /login for a clean slate.
      */
     router.get('/logout', async (req: Request, res: Response) => {
         try {
             const sessionId = getSessionId(req);
-            
-            const session = await sessionStore.getSession(sessionId || '');
-
-            const idToken = session?.id_token;
+            const session = sessionId ? await sessionStore.getSession(sessionId) : null;
+            const idTokenHint = session?.id_token;
 
             if (sessionId) {
                 await sessionStore.deleteSession(sessionId);
             }
 
-            clearSessionCookie(res);
-            res.clearCookie('auth-token', {
-                secure: authConfig.secureCookie,
-                sameSite: 'lax',
-                path: '/',
-            });
-            res.clearCookie('auth-role', {
-                secure: authConfig.secureCookie,
-                sameSite: 'lax',
-                path: '/',
-            });
+            // Clear all auth-related cookies
+            res.clearCookie('auth-token');
+            res.clearCookie('auth-role');
+            res.clearCookie('session_id');
 
-            const keycloakLogout = `${authConfig.keycloakUrl}/realms/${authConfig.keycloakRealm}/protocol/openid-connect/logout`;
-            const postLogoutRedirect = process.env.POST_LOGOUT_REDIRECT_URI || 'http://localhost:3000/login';
+            // Redirect to Keycloak logout, which will then redirect to /login
+            const keycloakLogoutUrl =
+                `${process.env.KEYCLOAK_URL}/realms/${process.env.KEYCLOAK_REALM}` +
+                `/protocol/openid-connect/logout` +
+                `?post_logout_redirect_uri=${encodeURIComponent(process.env.FRONTEND_URL + '/login')}` +
+                `&client_id=${process.env.KEYCLOAK_CLIENT_ID}` +
+                (idTokenHint ? `&id_token_hint=${encodeURIComponent(idTokenHint)}` : '');
 
-            const params = new URLSearchParams({
-                post_logout_redirect_uri: postLogoutRedirect,
-                id_token_hint: idToken || '',
-            });
-
-            const url = `${keycloakLogout}?${params.toString()}`;
-
-            res.json({
-                status: "ok",
-                url: url
-            });
-
+            res.redirect(keycloakLogoutUrl);
         } catch (error) {
             console.error('Logout error:', error);
             res.status(500).json({
