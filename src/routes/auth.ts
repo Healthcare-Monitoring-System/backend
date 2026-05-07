@@ -110,9 +110,11 @@ export function createAuthRouter(
 
         await sessionStore.setSession(sessionId, sessionData);
         setSessionCookie(res, sessionId, authConfig.sessionMaxAge, authConfig.secureCookie);
-        res.clearCookie('auth-token', {
+        res.cookie('auth-token', sessionId, {
+            httpOnly: false,
             secure: authConfig.secureCookie,
             sameSite: 'lax',
+            maxAge: authConfig.sessionMaxAge * 1000,
             path: '/',
         });
         res.cookie('auth-role', primaryRole, {
