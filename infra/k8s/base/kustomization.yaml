@@ -1,3 +1,5 @@
 resources:
   - backend-deployment.yaml
+  - backend-ingress.yaml
+  - backend-ingress-tls.yaml
   - backend-service.yaml

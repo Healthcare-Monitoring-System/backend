@@ -49,6 +49,10 @@ spec:
                 configMapKeyRef:
                   name: d2-config
                   key: INFLUX_BUCKET
+            - name: CORS_ORIGIN
+              value: "https://medipulse.life"
+            - name: FRONTEND_URL
+              value: "https://medipulse.life"
           readinessProbe:
             httpGet:
               path: /api/v1/
