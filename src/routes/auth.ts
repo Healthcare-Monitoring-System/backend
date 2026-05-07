@@ -242,8 +242,16 @@ export function createAuthRouter(
             }
 
             clearSessionCookie(res);
-            res.clearCookie('auth-token');
-            res.clearCookie('auth-role');
+            res.clearCookie('auth-token', {
+                secure: authConfig.secureCookie,
+                sameSite: 'lax',
+                path: '/',
+            });
+            res.clearCookie('auth-role', {
+                secure: authConfig.secureCookie,
+                sameSite: 'lax',
+                path: '/',
+            });
 
             const keycloakLogout = `${authConfig.keycloakUrl}/realms/${authConfig.keycloakRealm}/protocol/openid-connect/logout`;
             const postLogoutRedirect = process.env.POST_LOGOUT_REDIRECT_URI || 'http://localhost:3000/login';
@@ -279,6 +287,17 @@ export function createAuthRouter(
         const session = sessionId ? await sessionStore.getSession(sessionId) : null;
 
         if (!session) {
+            clearSessionCookie(res);
+            res.clearCookie('auth-token', {
+                secure: authConfig.secureCookie,
+                sameSite: 'lax',
+                path: '/',
+            });
+            res.clearCookie('auth-role', {
+                secure: authConfig.secureCookie,
+                sameSite: 'lax',
+                path: '/',
+            });
             return res.status(401).json({
                 success: false,
                 message: 'Unauthorized',
