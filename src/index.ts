@@ -17,6 +17,8 @@ import cors from 'cors';
 import http from 'http';
 import { initSocket } from './lib/socket';
 import { errorHandler } from './middleware/errorHandler';
+import { metricsMiddleware } from './middleware/metrics';
+import { metricsRegistry, healthCheckStatus } from './lib/prometheus';
 
 import { createAuthRouter } from './routes/auth';
 import { createAdminRouter } from './routes/admin';
@@ -43,6 +45,9 @@ app.use(
   }),
 );
 
+// Apply metrics middleware EARLY to track all requests
+app.use(metricsMiddleware);
+
 // Apply middleware BEFORE routes
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
@@ -55,6 +60,54 @@ const adminRouter = createAdminRouter(authService);
 
 app.get('/api/v1/', (_req, res) => {
   res.json({ ok: true, service: 'healthcare-backend', version: '1.0.0' });
+});
+
+// ── Prometheus Metrics & Health Endpoints ─────────────────────────────────────
+// Metrics endpoint for Prometheus scraping (OpenMetrics format)
+app.get('/metrics', async (_req, res) => {
+  try {
+    res.set('Content-Type', metricsRegistry.contentType);
+    res.end(await metricsRegistry.metrics());
+  } catch (err) {
+    console.error('Error generating metrics:', err);
+    res.status(500).end('Internal Server Error');
+  }
+});
+
+// Health check endpoint
+app.get('/health', async (_req, res) => {
+  try {
+    // Check database connectivity
+    const dbHealthy = true; // TODO: Add actual database health check
+    healthCheckStatus.labels('database').set(dbHealthy ? 1 : 0);
+
+    if (!dbHealthy) {
+      return res.status(503).json({
+        ok: false,
+        timestamp: new Date().toISOString(),
+        components: {
+          database: 'unhealthy',
+        },
+      });
+    }
+
+    res.status(200).json({
+      ok: true,
+      timestamp: new Date().toISOString(),
+      service: 'healthcare-backend',
+      version: '1.0.0',
+      components: {
+        database: 'healthy',
+      },
+    });
+  } catch (err) {
+    console.error('Health check error:', err);
+    res.status(503).json({
+      ok: false,
+      timestamp: new Date().toISOString(),
+      error: 'Internal health check error',
+    });
+  }
 });
 
 // Initialize JWT verification
