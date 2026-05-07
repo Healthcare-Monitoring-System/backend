@@ -133,7 +133,7 @@ export function setSessionCookie(
   res.cookie(SESSION_COOKIE_NAME, sessionId, {
     httpOnly: true,
     secure: secureCookie,
-    sameSite: 'strict',
+    sameSite: 'lax',
     maxAge: maxAge * 1000, // Convert to milliseconds
     path: '/',
   });
