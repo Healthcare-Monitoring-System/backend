@@ -23,6 +23,32 @@ spec:
                 name: d2-config
             - secretRef:
                 name: d2-secrets
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: d2-secrets
+                  key: BACKEND_DATABASE_URL
+            - name: INFLUXDB_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: d2-config
+                  key: INFLUX_URL
+            - name: INFLUXDB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: d2-secrets
+                  key: INFLUX_TOKEN
+            - name: INFLUXDB_ORG
+              valueFrom:
+                configMapKeyRef:
+                  name: d2-config
+                  key: INFLUX_ORG
+            - name: INFLUXDB_BUCKET
+              valueFrom:
+                configMapKeyRef:
+                  name: d2-config
+                  key: INFLUX_BUCKET
           readinessProbe:
             httpGet:
               path: /health
