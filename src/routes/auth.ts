@@ -94,6 +94,7 @@ export function createAuthRouter(
             }
         }
 
+        const authSubjectId = authSubject?.id === undefined ? undefined : Number(authSubject.id);
         const sessionId = randomBytes(32).toString('hex');
         const sessionData = {
             sub: claims.sub,
@@ -107,7 +108,7 @@ export function createAuthRouter(
             access_token,
             refresh_token,
             id_token: idToken,
-            auth_subject_id: authSubject?.id,
+            auth_subject_id: authSubjectId,
             expires_at: Date.now() + expires_in * 1000,
         };
 
@@ -334,7 +335,7 @@ export function createAuthRouter(
                 given_name: session.given_name,
                 family_name: session.family_name,
                 email: session.email,
-                auth_subject_id: session.auth_subject_id,
+                auth_subject_id: session.auth_subject_id === undefined ? undefined : Number(session.auth_subject_id),
             },
         });
     });
