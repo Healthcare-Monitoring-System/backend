@@ -1,0 +1,97 @@
+version: '3.8'
+
+services:
+  # Task 4.5.2, 4.5.3: PostgreSQL database with Docker network, no public port binding
+  postgres:
+    image: postgres:16-bookworm
+    container_name: healthcare-postgres
+    environment:
+      # Task 4.5.1: Use environment variables instead of superuser password
+      POSTGRES_DB: healthcare_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_POSTGRES_PASSWORD:-dev_postgres_password_change_me}
+      # Initialization script for creating non-root user (Task 4.5.1, 4.5.4)
+      POSTGRES_INITDB_ARGS: "-c ssl=off"
+    volumes:
+      # Task 4.5.1, 4.5.4: Mount init script to create non-root user with limited permissions
+      - ./postgres/init-non-root-user.sql:/docker-entrypoint-initdb.d/01-init-non-root-user.sql
+      # Standard migrations
+      - ./postgres/migrations:/docker-entrypoint-initdb.d/migrations:ro
+      # Persistent volume for database data
+      - postgres_data:/var/lib/postgresql/data
+    # Task 4.5.2: NO port binding - only accessible via Docker network
+    # (removed: ports: ["5432:5432"])
+    networks:
+      - healthcare-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    # Security: Run with limited capabilities
+    security_opt:
+      - no-new-privileges:true
+    # Resource limits to prevent abuse
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+
+  # Backend API service
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: healthcare-backend
+    environment:
+      # Task 4.5.3, 4.5.4: Use non-root user and Docker network for database access
+      # Backend connects to postgres service via Docker network hostname 'postgres'
+      DATABASE_URL: "postgresql://${DB_APP_USER:-healthcare_app}:${DB_APP_PASSWORD:-dev_app_password_change_me}@postgres:5432/healthcare_db?schema=public"
+      DB_POOL_MAX: 10
+      DB_IDLE_TIMEOUT: 30000
+      DB_CONNECTION_TIMEOUT: 2000
+      NODE_ENV: production
+      PORT: 8000
+      # Other required env vars
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
+      KEYCLOAK_URL: ${KEYCLOAK_URL:-http://keycloak:8080}
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-master}
+      KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID}
+      KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET}
+      INFLUXDB_URL: ${INFLUXDB_URL:-http://influx:8086}
+      INFLUXDB_TOKEN: ${INFLUXDB_TOKEN}
+      INFLUXDB_ORG: ${INFLUXDB_ORG:-d2}
+      INFLUXDB_BUCKET: ${INFLUXDB_BUCKET:-vitals}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - healthcare-network
+    # Security: Run with limited capabilities
+    security_opt:
+      - no-new-privileges:true
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 1024M
+
+# Task 4.5.3: Docker network for internal communication
+networks:
+  healthcare-network:
+    driver: bridge
+    # Do not expose to host
+    driver_opts:
+      com.docker.network.bridge.name: br-healthcare
+
+# Persistent volume for PostgreSQL data
+volumes:
+  postgres_data:
+    driver: local
