@@ -13,6 +13,7 @@ export interface AuthConfig {
   redirectUri: string;
   sessionMaxAge: number; // in seconds
   secureCookie: boolean; // Use secure flag for cookies in production
+  cookieDomain?: string;
 }
 
 export function loadAuthConfig(): AuthConfig {
@@ -25,6 +26,7 @@ export function loadAuthConfig(): AuthConfig {
   const redirectUri = process.env.KEYCLOAK_REDIRECT_URI || 'http://localhost:3000/api/auth/callback';
   const sessionMaxAge = parseInt(process.env.SESSION_MAX_AGE || '86400', 10); // 24 hours default
   const secureCookie = process.env.NODE_ENV === 'production' || process.env.SECURE_COOKIE === 'true';
+  const cookieDomain = process.env.COOKIE_DOMAIN || undefined;
 
   if (!clientId || !clientSecret) {
     console.warn(
@@ -42,6 +44,7 @@ export function loadAuthConfig(): AuthConfig {
     redirectUri,
     sessionMaxAge,
     secureCookie,
+    cookieDomain,
   };
 }
 

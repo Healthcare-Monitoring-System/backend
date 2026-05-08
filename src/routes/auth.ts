@@ -26,6 +26,8 @@ const ROLE_HOME: Record<string, string> = {
     unapproved: '/unapproved/info',
 };
 
+const cookieDomain = process.env.COOKIE_DOMAIN || undefined;
+
 export function createAuthRouter(
     sessionStore: SessionStore,
     authService: AuthService
@@ -117,6 +119,7 @@ export function createAuthRouter(
             sameSite: 'lax',
             maxAge: authConfig.sessionMaxAge * 1000,
             path: '/',
+            domain: cookieDomain,
         });
         res.cookie('auth-role', primaryRole, {
             httpOnly: false,
@@ -124,6 +127,7 @@ export function createAuthRouter(
             sameSite: 'lax',
             maxAge: authConfig.sessionMaxAge * 1000,
             path: '/',
+            domain: cookieDomain,
         });
 
         console.log(`[Auth] Session created for ${primaryRole}: ${sessionId.slice(0, 8)}...`);
@@ -245,9 +249,25 @@ export function createAuthRouter(
             }
 
             // Clear all auth-related cookies
-            res.clearCookie('auth-token');
-            res.clearCookie('auth-role');
-            res.clearCookie('session_id');
+            res.clearCookie('auth-token', {
+                secure: authConfig.secureCookie,
+                sameSite: 'lax',
+                path: '/',
+                domain: cookieDomain,
+            });
+            res.clearCookie('auth-role', {
+                secure: authConfig.secureCookie,
+                sameSite: 'lax',
+                path: '/',
+                domain: cookieDomain,
+            });
+            res.clearCookie('session_id', {
+                httpOnly: true,
+                secure: authConfig.secureCookie,
+                sameSite: 'lax',
+                path: '/',
+                domain: cookieDomain,
+            });
 
             // Redirect to Keycloak logout, which will then redirect to /login
             const keycloakLogoutUrl =
@@ -289,11 +309,13 @@ export function createAuthRouter(
                 secure: authConfig.secureCookie,
                 sameSite: 'lax',
                 path: '/',
+                domain: cookieDomain,
             });
             res.clearCookie('auth-role', {
                 secure: authConfig.secureCookie,
                 sameSite: 'lax',
                 path: '/',
+                domain: cookieDomain,
             });
             return res.status(401).json({
                 success: false,

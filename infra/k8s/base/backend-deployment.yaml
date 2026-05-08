@@ -70,6 +70,8 @@ spec:
               value: "86400"
             - name: SECURE_COOKIE
               value: "true"
+            - name: COOKIE_DOMAIN
+              value: ".medipulse.life"
             - name: NODE_ENV
               value: "production"
           readinessProbe:
