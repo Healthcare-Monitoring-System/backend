@@ -54,7 +54,7 @@ spec:
             - name: FRONTEND_URL
               value: "https://medipulse.life"
             - name: KEYCLOAK_URL
-              value: "http://52.77.254.88:30080"
+              value: "https://keycloak.medipulse.life"
             - name: KEYCLOAK_REALM
               value: "HealthCare"
             - name: KEYCLOAK_CLIENT_ID
