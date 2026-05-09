@@ -13,7 +13,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: migrate
-          image: ghcr.io/healthcare-monitoring-system/backend:sha-d54b794c30ba1920727ee14406ed6ff5d281d4c3
+          image: ghcr.io/healthcare-monitoring-system/backend:sha-1c37fa6c4dcfa4da11b4d0267c4ea79756cd42cf
           imagePullPolicy: Always
           command:
             - bash
