@@ -607,7 +607,7 @@ The `pg` library handles connection pooling automatically via `Pool`:
 
 ## Keycloak Identity Sync Validation
 
-Run migration `postgres/migrations/010_keycloak_identity_sync.sql` before deploying backend code that uses `users.keycloak_sub`.
+The deployable migration for `users.keycloak_sub` lives in `postgres/deploy-migrations/010_keycloak_identity_sync.sql` and is applied by the backend migration Job during deployment.
 
 ```sql
 -- Columns and uniqueness constraints expected by the login sync.
@@ -637,6 +637,33 @@ LEFT JOIN patients p ON p.user_id = u.id
 WHERE u.role IN ('doctor', 'patient', 'admin')
 ORDER BY u.id;
 ```
+
+## GitOps Schema Migrations
+
+Backend is the source of truth for MediPulse core app schema and auth logic. Put production schema migrations in `postgres/deploy-migrations/` as incremental, non-destructive SQL files. Do not put demo/test seed data in this directory.
+
+Deployment runs `scripts/run-migrations.sh` through the Kubernetes Job `infra/k8s/base/backend-migrate-job.yaml`. The Job is an Argo CD `PreSync` hook, uses `d2-secrets.BACKEND_DATABASE_URL`, applies SQL files in sorted order, and records completed files in `schema_migrations`. If a migration fails, the Job fails visibly and the sync does not silently continue.
+
+Manual verification:
+
+```bash
+kubectl exec -n d2 d2-postgres-0 -- psql -U d2 -d d2_vitals -c "\d users"
+kubectl exec -n d2 d2-postgres-0 -- psql -U d2 -d d2_vitals -c "select * from schema_migrations order by applied_at desc;"
+```
+
+Manual local migration run:
+
+```bash
+DATABASE_URL="postgresql://..." scripts/run-migrations.sh
+```
+
+Demo seed data is manual only. Use the safe idempotent D2 seed explicitly when needed:
+
+```bash
+DATABASE_URL="postgresql://..." scripts/run-demo-seed.sh
+```
+
+Never add destructive demo seeds to the backend deployment pipeline. Real Keycloak-synced users must not be deleted or overwritten by seed scripts.
 
 ### "Invalid or expired state"
 - State expires after 1 hour

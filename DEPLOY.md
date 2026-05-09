@@ -22,6 +22,9 @@ kubectl apply -f infra/k8s/base/backend-deployment.yaml -n d2
 kubectl apply -f infra/k8s/base/backend-service.yaml -n d2
 ```
 
+   - Argo CD runs `backend-migrate` as a `PreSync` hook before the backend Deployment. This applies only backend-owned schema migrations from `postgres/deploy-migrations/` and records them in `schema_migrations`.
+   - The migration Job uses `d2-secrets.BACKEND_DATABASE_URL`. Demo/test seed SQL is not part of deployment.
+
 5. The deployment uses a pinned immutable tag such as `ghcr.io/healthcare-monitoring-system/backend:sha-6303bb98f97269c31053a22bccec775ec25ece1d` in `infra/k8s/base/backend-deployment.yaml`.
 
 ## Argo CD and Image Checks
@@ -44,6 +47,13 @@ kubectl get app backend -n argocd
 
 ```bash
 curl -i https://api.medipulse.life/api/v1/admin/dashboard/metrics
+```
+
+## Database Migration Verification
+
+```bash
+kubectl exec -n d2 d2-postgres-0 -- psql -U d2 -d d2_vitals -c "\d users"
+kubectl exec -n d2 d2-postgres-0 -- psql -U d2 -d d2_vitals -c "select * from schema_migrations order by applied_at desc;"
 ```
 
 ## Scripted Verification

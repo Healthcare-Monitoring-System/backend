@@ -1,0 +1,28 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: backend-migrate
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: ghcr.io/healthcare-monitoring-system/backend:sha-d54b794c30ba1920727ee14406ed6ff5d281d4c3
+          imagePullPolicy: Always
+          command:
+            - bash
+            - scripts/run-migrations.sh
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: d2-secrets
+                  key: BACKEND_DATABASE_URL
+            - name: MIGRATIONS_DIR
+              value: postgres/deploy-migrations
