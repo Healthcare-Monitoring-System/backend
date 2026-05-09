@@ -21,14 +21,61 @@ fi
 
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
 CREATE TABLE IF NOT EXISTS schema_migrations (
-  version text PRIMARY KEY,
+  id bigserial PRIMARY KEY,
+  filename text UNIQUE NOT NULL,
   checksum text NOT NULL,
   applied_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS id bigserial;
+ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS filename text;
+ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS checksum text;
+ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS applied_at timestamptz NOT NULL DEFAULT now();
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_name = 'schema_migrations'
+      AND column_name = 'version'
+  ) THEN
+    UPDATE schema_migrations
+    SET filename = version
+    WHERE filename IS NULL;
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM schema_migrations
+    WHERE filename IS NULL OR checksum IS NULL
+  ) THEN
+    RAISE EXCEPTION 'schema_migrations contains rows missing filename or checksum';
+  END IF;
+END $$;
+
+ALTER TABLE schema_migrations ALTER COLUMN filename SET NOT NULL;
+ALTER TABLE schema_migrations ALTER COLUMN checksum SET NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS schema_migrations_filename_key
+  ON schema_migrations (filename);
 SQL
 
 shopt -s nullglob
 mapfile -t migration_files < <(find "$MIGRATIONS_DIR" -maxdepth 1 -type f -name '*.sql' | sort)
+has_version_column="$(
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -At <<'SQL'
+SELECT EXISTS (
+  SELECT 1
+  FROM information_schema.columns
+  WHERE table_name = 'schema_migrations'
+    AND column_name = 'version'
+);
+SQL
+)"
 
 if [[ "${#migration_files[@]}" -eq 0 ]]; then
   echo "No migration files found in $MIGRATIONS_DIR"
@@ -36,26 +83,34 @@ if [[ "${#migration_files[@]}" -eq 0 ]]; then
 fi
 
 for migration_file in "${migration_files[@]}"; do
-  version="$(basename "$migration_file")"
+  filename="$(basename "$migration_file")"
   checksum="$(sha256sum "$migration_file" | awk '{print $1}')"
   applied_checksum="$(
-    psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
-      "SELECT checksum FROM schema_migrations WHERE version = '$version';"
+    psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v filename="$filename" -At <<'SQL'
+SELECT checksum FROM schema_migrations WHERE filename = :'filename';
+SQL
   )"
 
   if [[ -n "$applied_checksum" ]]; then
     if [[ "$applied_checksum" != "$checksum" ]]; then
-      echo "Migration $version was changed after being applied" >&2
+      echo "Migration $filename was changed after being applied" >&2
       exit 1
     fi
-    echo "Skipping already-applied migration: $version"
+    echo "Skipping already-applied migration: $filename"
     continue
   fi
 
-  echo "Applying migration: $version"
+  echo "Applying migration: $filename"
   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration_file"
-  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
-    -c "INSERT INTO schema_migrations (version, checksum) VALUES ('$version', '$checksum');"
+  if [[ "$has_version_column" == "t" ]]; then
+    psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v filename="$filename" -v checksum="$checksum" <<'SQL'
+INSERT INTO schema_migrations (version, filename, checksum) VALUES (:'filename', :'filename', :'checksum');
+SQL
+  else
+    psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v filename="$filename" -v checksum="$checksum" <<'SQL'
+INSERT INTO schema_migrations (filename, checksum) VALUES (:'filename', :'checksum');
+SQL
+  fi
 done
 
 echo "Schema migrations complete"

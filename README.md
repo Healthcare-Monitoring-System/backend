@@ -642,7 +642,7 @@ ORDER BY u.id;
 
 Backend is the source of truth for MediPulse core app schema and auth logic. Put production schema migrations in `postgres/deploy-migrations/` as incremental, non-destructive SQL files. Do not put demo/test seed data in this directory.
 
-Deployment runs `scripts/run-migrations.sh` through the Kubernetes Job `infra/k8s/base/backend-migrate-job.yaml`. The Job is an Argo CD `PreSync` hook, uses `d2-secrets.BACKEND_DATABASE_URL`, applies SQL files in sorted order, and records completed files in `schema_migrations`. If a migration fails, the Job fails visibly and the sync does not silently continue.
+Deployment runs `scripts/run-migrations.sh` through the Kubernetes Job `infra/k8s/base/backend-migrate-job.yaml`. The Job is an Argo CD `PreSync` hook, uses `d2-secrets.BACKEND_DATABASE_URL`, applies SQL files in sorted order, and records completed files in `schema_migrations` using `filename`, `checksum`, and `applied_at`. If a migration fails, the Job fails visibly and the sync does not silently continue.
 
 Manual verification:
 
