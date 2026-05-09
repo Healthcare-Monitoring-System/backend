@@ -17,6 +17,7 @@ import {
 } from '../auth/middleware';
 import { AuthService } from '../db/authService';
 import { stringify } from 'qs';
+import { isLocalFrontendOrigin, isAllowedFrontendOrigin } from '../auth/frontendOrigins';
 
 const ROLE_HOME: Record<string, string> = {
     doctor: '/doctor/dashboard',
@@ -28,31 +29,27 @@ const ROLE_HOME: Record<string, string> = {
 
 const cookieDomain = process.env.COOKIE_DOMAIN || undefined;
 const DEFAULT_FRONTEND_URL = 'https://medipulse.life';
-const DEFAULT_ALLOWED_FRONTEND_ORIGINS = [
-    'http://localhost:3000',
-    'https://medipulse.life',
-];
+const AUTH_EXCHANGE_CODE_TTL_MS = 60_000;
+
+type LoginFlowResult = {
+    sessionId: string;
+    returnTo?: string;
+    user: {
+        sub: string;
+        role: 'doctor' | 'patient' | 'admin' | 'h_admin';
+        roles: string[];
+        preferred_username?: string;
+        name?: string;
+        given_name?: string;
+        family_name?: string;
+        email?: string;
+    };
+    authExchangeCode?: string;
+    redirectTo?: string;
+};
 
 function getFrontendUrl(): string {
     return process.env.FRONTEND_URL || DEFAULT_FRONTEND_URL;
-}
-
-function getAllowedFrontendOrigins(): Set<string> {
-    const configured = (process.env.ALLOWED_FRONTEND_ORIGINS || '')
-        .split(',')
-        .map((origin) => origin.trim())
-        .filter(Boolean);
-
-    const origins = configured.length > 0 ? configured : DEFAULT_ALLOWED_FRONTEND_ORIGINS;
-    const allowed = new Set<string>(origins);
-
-    try {
-        allowed.add(new URL(getFrontendUrl()).origin);
-    } catch {
-        // Ignore malformed FRONTEND_URL and rely on explicit allowlist.
-    }
-
-    return allowed;
 }
 
 function getSafeReturnTo(rawReturnTo: unknown): string | undefined {
@@ -66,7 +63,7 @@ function getSafeReturnTo(rawReturnTo: unknown): string | undefined {
             return undefined;
         }
 
-        if (!getAllowedFrontendOrigins().has(parsed.origin)) {
+        if (!isAllowedFrontendOrigin(parsed.origin)) {
             return undefined;
         }
 
@@ -76,13 +73,33 @@ function getSafeReturnTo(rawReturnTo: unknown): string | undefined {
     }
 }
 
+function getSafeRedirectPath(rawDest: string | null, fallbackPath: string): string {
+    if (!rawDest || !rawDest.startsWith('/') || rawDest.startsWith('//')) {
+        return fallbackPath;
+    }
+
+    return rawDest;
+}
+
+function getExchangeRedirectTo(returnTo: string, fallbackPath: string): string {
+    const returnToUrl = new URL(returnTo);
+    const dest = getSafeRedirectPath(returnToUrl.searchParams.get('dest'), fallbackPath);
+    return new URL(dest, returnToUrl.origin).toString();
+}
+
 export function createAuthRouter(
     sessionStore: SessionStore,
     authService: AuthService
 ): Router {
     const router = Router();
 
-    async function completeCallback(code: string, state: string, res: Response) {
+    function buildLocalCallbackRedirect(returnTo: string, exchangeCode: string): string {
+        const redirectUrl = new URL(returnTo);
+        redirectUrl.searchParams.set('code', exchangeCode);
+        return redirectUrl.toString();
+    }
+
+    async function completeCallback(code: string, state: string, res: Response): Promise<LoginFlowResult> {
         const pkceData = await sessionStore.getPKCEData(state);
         if (!pkceData) {
             throw new Error('Invalid or expired state');
@@ -135,8 +152,9 @@ export function createAuthRouter(
         if (!ROLE_HOME[primaryRole]) {
             throw new Error(`No supported application role found in Keycloak token. Roles: ${claims.roles.join(', ') || 'none'}`);
         }
+        const appRole = primaryRole as 'doctor' | 'patient' | 'admin' | 'h_admin';
 
-        const syncResult = await authService.syncKeycloakLogin(claims, primaryRole as 'doctor' | 'patient' | 'admin' | 'h_admin');
+        const syncResult = await authService.syncKeycloakLogin(claims, appRole);
 
         if (syncResult.createdUser) {
             console.log(`[Auth] Created new user: ${syncResult.user.email}`);
@@ -156,7 +174,7 @@ export function createAuthRouter(
         const sessionId = randomBytes(32).toString('hex');
         const sessionData = {
             sub: claims.sub,
-            role: primaryRole,
+            role: appRole,
             roles: claims.roles,
             preferred_username: claims.preferred_username,
             name: claims.name,
@@ -180,7 +198,7 @@ export function createAuthRouter(
             path: '/',
             domain: cookieDomain,
         });
-        res.cookie('auth-role', primaryRole, {
+        res.cookie('auth-role', appRole, {
             httpOnly: false,
             secure: authConfig.secureCookie,
             sameSite: 'lax',
@@ -189,14 +207,14 @@ export function createAuthRouter(
             domain: cookieDomain,
         });
 
-        console.log(`[Auth] Session created for ${primaryRole}: ${sessionId.slice(0, 8)}...`);
+        console.log(`[Auth] Session created for ${appRole}: ${sessionId.slice(0, 8)}...`);
 
         return {
             sessionId,
             returnTo,
             user: {
                 sub: claims.sub,
-                role: primaryRole,
+                role: appRole,
                 roles: claims.roles,
                 preferred_username: claims.preferred_username,
                 name: claims.name,
@@ -258,10 +276,32 @@ export function createAuthRouter(
                 return res.redirect(`${frontendUrl}/login?auth=missing`);
             }
 
-            const { user, returnTo } = await completeCallback(code, state, res);
-            const roleHome = ROLE_HOME[user.role] ?? '/login';
-            const redirectTarget = returnTo || `${frontendUrl}${roleHome}`;
-            console.log(`[Auth] GET /callback: Redirecting ${user.role} to ${redirectTarget}`);
+            const flow = await completeCallback(code, state, res);
+            const roleHome = ROLE_HOME[flow.user.role] ?? '/login';
+
+            if (flow.returnTo && isLocalFrontendOrigin(new URL(flow.returnTo).origin)) {
+                const exchangeCode = randomBytes(32).toString('hex');
+                const redirectTarget = buildLocalCallbackRedirect(flow.returnTo, exchangeCode);
+
+                await sessionStore.setAuthExchangeCode(exchangeCode, {
+                    token: flow.sessionId,
+                    user: {
+                        id: flow.user.sub,
+                        email: flow.user.email ?? '',
+                        role: flow.user.role,
+                        firstName: flow.user.given_name || flow.user.preferred_username || flow.user.name,
+                        lastName: flow.user.family_name,
+                    },
+                    redirectTo: getExchangeRedirectTo(flow.returnTo, roleHome),
+                    expiresAt: Date.now() + AUTH_EXCHANGE_CODE_TTL_MS,
+                });
+
+                console.log(`[Auth] GET /callback: Redirecting ${flow.user.role} to local exchange callback ${redirectTarget}`);
+                return res.redirect(redirectTarget);
+            }
+
+            const redirectTarget = flow.returnTo || `${frontendUrl}${roleHome}`;
+            console.log(`[Auth] GET /callback: Redirecting ${flow.user.role} to ${redirectTarget}`);
             res.redirect(redirectTarget);
         } catch (error) {
             console.error('[Auth] Callback redirect error:', error);
@@ -293,6 +333,54 @@ export function createAuthRouter(
             res.status(500).json({
                 success: false,
                 message: 'Error during token exchange',
+            });
+        }
+    });
+
+    router.post('/exchange', async (req: Request, res: Response) => {
+        try {
+            const code = typeof req.body?.code === 'string' ? req.body.code : '';
+            const origin = req.get('origin');
+
+            if (!code) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Missing one-time exchange code',
+                });
+            }
+
+            if (origin && !isAllowedFrontendOrigin(origin)) {
+                return res.status(403).json({
+                    success: false,
+                    message: 'Frontend origin is not allowed',
+                });
+            }
+
+            const exchange = await sessionStore.consumeAuthExchangeCode(code);
+            if (!exchange) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Invalid or expired exchange code',
+                });
+            }
+
+            res.json({
+                success: true,
+                token: exchange.token,
+                user: {
+                    id: exchange.user.id,
+                    email: exchange.user.email,
+                    role: exchange.user.role,
+                    firstName: exchange.user.firstName,
+                    lastName: exchange.user.lastName,
+                },
+                redirectTo: exchange.redirectTo,
+            });
+        } catch (error) {
+            console.error('Exchange error:', error);
+            res.status(500).json({
+                success: false,
+                message: 'Error exchanging one-time code',
             });
         }
     });

@@ -43,6 +43,12 @@ sudo kubectl get deploy,svc,pod -n d2 -l app=backend-api
 sudo kubectl get ingress -n d2
 ```
 
+## Check Image
+
+```bash
+sudo kubectl get deployment backend-api -n d2 -o jsonpath='{.spec.template.spec.containers[0].image}'; echo
+```
+
 ## Logs
 
 Follow backend logs:
@@ -78,6 +84,12 @@ Ask Argo CD to refresh and reconcile backend. The app has automated sync enabled
 ```bash
 sudo kubectl annotate app backend -n argocd argocd.argoproj.io/refresh=hard --overwrite
 sudo kubectl get app backend -n argocd
+```
+
+Force a sync if you need Argo CD to apply the latest manifest immediately:
+
+```bash
+argocd app sync backend
 ```
 
 ## Open ArgoCD And Grafana UIs
@@ -162,6 +174,18 @@ Public backend health check:
 
 ```bash
 curl https://api.medipulse.life/api/v1/
+```
+
+Admin metrics endpoint check:
+
+```bash
+curl -i https://api.medipulse.life/api/v1/admin/dashboard/metrics
+```
+
+Verify the deployment end-to-end with the helper script:
+
+```bash
+./scripts/verify-backend-deploy.sh
 ```
 
 Internal cluster check:

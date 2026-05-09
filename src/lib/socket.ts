@@ -2,6 +2,7 @@ import { Server as HttpServer } from 'http';
 import { Server as SocketIOServer, Socket } from 'socket.io';
 import { prisma } from './prisma';
 import { queryLatestVital } from './influx';
+import { getAllowedFrontendOrigins } from '../auth/frontendOrigins';
 
 const POLL_INTERVAL_MS = 5_000;
 // Debounce critical alerts: don't re-emit for the same patient within 2 minutes
@@ -11,7 +12,7 @@ const lastAlertEmit: Record<string, number> = {};
 export function initSocket(httpServer: HttpServer): SocketIOServer {
   const io = new SocketIOServer(httpServer, {
     cors: {
-      origin: process.env.CORS_ORIGIN ?? 'http://localhost:3000',
+      origin: getAllowedFrontendOrigins(),
       methods: ['GET', 'POST'],
       credentials: true,
     },

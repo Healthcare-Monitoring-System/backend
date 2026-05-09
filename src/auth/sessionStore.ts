@@ -25,6 +25,21 @@ export interface PKCEData {
   return_to?: string;
 }
 
+export interface AuthExchangeUser {
+  id: string;
+  email: string;
+  role: 'admin' | 'doctor' | 'patient' | 'h_admin';
+  firstName?: string;
+  lastName?: string;
+}
+
+export interface AuthExchangeData {
+  token: string;
+  user: AuthExchangeUser;
+  redirectTo: string;
+  expiresAt: number;
+}
+
 export interface SessionStore {
   // Session management
   setSession(sessionId: string, data: SessionData): Promise<void>;
@@ -35,6 +50,10 @@ export interface SessionStore {
   setPKCEData(state: string, data: PKCEData): Promise<void>;
   getPKCEData(state: string): Promise<PKCEData | null>;
   deletePKCEData(state: string): Promise<void>;
+
+  // One-time auth exchange codes for localhost callback handoff
+  setAuthExchangeCode(code: string, data: AuthExchangeData): Promise<void>;
+  consumeAuthExchangeCode(code: string): Promise<AuthExchangeData | null>;
 }
 
 /**
@@ -45,6 +64,7 @@ export interface SessionStore {
 export class InMemorySessionStore implements SessionStore {
   private sessions = new Map<string, SessionData>();
   private pkceData = new Map<string, PKCEData>();
+  private authExchangeCodes = new Map<string, AuthExchangeData>();
   private cleanupInterval: NodeJS.Timeout;
 
   constructor() {
@@ -87,11 +107,34 @@ export class InMemorySessionStore implements SessionStore {
     this.pkceData.delete(state);
   }
 
+  async setAuthExchangeCode(code: string, data: AuthExchangeData): Promise<void> {
+    this.authExchangeCodes.set(code, data);
+  }
+
+  async consumeAuthExchangeCode(code: string): Promise<AuthExchangeData | null> {
+    const exchange = this.authExchangeCodes.get(code);
+    if (!exchange) return null;
+
+    this.authExchangeCodes.delete(code);
+
+    if (exchange.expiresAt < Date.now()) {
+      return null;
+    }
+
+    return exchange;
+  }
+
   private cleanupExpiredSessions(): void {
     const now = Date.now();
     for (const [sessionId, session] of this.sessions) {
       if (session.expires_at < now) {
         this.sessions.delete(sessionId);
+      }
+    }
+
+    for (const [code, exchange] of this.authExchangeCodes) {
+      if (exchange.expiresAt < now) {
+        this.authExchangeCodes.delete(code);
       }
     }
   }

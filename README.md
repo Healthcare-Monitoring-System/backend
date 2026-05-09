@@ -97,7 +97,7 @@ kubectl describe pod -n d2 -l app=backend-api | grep -A 5 "Conditions:"
 # View current image
 kubectl get deployment backend-api -n d2 -o jsonpath='{.spec.template.spec.containers[0].image}'
 
-# Expected: ghcr.io/healthcare-monitoring-system/backend:latest
+# Expected: ghcr.io/healthcare-monitoring-system/backend:sha-6303bb98f97269c31053a22bccec775ec25ece1d
 ```
 
 #### 7. Test Pod Network Connectivity

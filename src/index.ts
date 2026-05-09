@@ -17,6 +17,7 @@ import cors from 'cors';
 import http from 'http';
 import { initSocket } from './lib/socket';
 import { errorHandler } from './middleware/errorHandler';
+import { getAllowedFrontendOrigins } from './auth/frontendOrigins';
 
 import { createAuthRouter } from './routes/auth';
 import { createAdminRouter } from './routes/admin';
@@ -39,7 +40,7 @@ const port = process.env.PORT || 8000;
 // ── Middleware ───────────────────────────────────────────────────────────────
 app.use(
   cors({
-    origin: process.env.CORS_ORIGIN ?? 'http://localhost:3000',
+    origin: getAllowedFrontendOrigins(),
     credentials: true,
   }),
 );

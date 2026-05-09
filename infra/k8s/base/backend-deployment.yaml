@@ -53,6 +53,8 @@ spec:
               value: "https://medipulse.life"
             - name: FRONTEND_URL
               value: "https://medipulse.life"
+            - name: ALLOWED_FRONTEND_ORIGINS
+              value: "http://localhost:3000,https://medipulse.life"
             - name: KEYCLOAK_URL
               value: "https://keycloak.medipulse.life"
             - name: KEYCLOAK_REALM
