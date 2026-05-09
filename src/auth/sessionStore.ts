@@ -22,6 +22,7 @@ export interface SessionData {
 export interface PKCEData {
   state: string;
   code_verifier: string;
+  return_to?: string;
 }
 
 export interface SessionStore {

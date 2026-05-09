@@ -27,6 +27,54 @@ const ROLE_HOME: Record<string, string> = {
 };
 
 const cookieDomain = process.env.COOKIE_DOMAIN || undefined;
+const DEFAULT_FRONTEND_URL = 'https://medipulse.life';
+const DEFAULT_ALLOWED_FRONTEND_ORIGINS = [
+    'http://localhost:3000',
+    'https://medipulse.life',
+];
+
+function getFrontendUrl(): string {
+    return process.env.FRONTEND_URL || DEFAULT_FRONTEND_URL;
+}
+
+function getAllowedFrontendOrigins(): Set<string> {
+    const configured = (process.env.ALLOWED_FRONTEND_ORIGINS || '')
+        .split(',')
+        .map((origin) => origin.trim())
+        .filter(Boolean);
+
+    const origins = configured.length > 0 ? configured : DEFAULT_ALLOWED_FRONTEND_ORIGINS;
+    const allowed = new Set<string>(origins);
+
+    try {
+        allowed.add(new URL(getFrontendUrl()).origin);
+    } catch {
+        // Ignore malformed FRONTEND_URL and rely on explicit allowlist.
+    }
+
+    return allowed;
+}
+
+function getSafeReturnTo(rawReturnTo: unknown): string | undefined {
+    if (typeof rawReturnTo !== 'string' || rawReturnTo.trim().length === 0) {
+        return undefined;
+    }
+
+    try {
+        const parsed = new URL(rawReturnTo);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            return undefined;
+        }
+
+        if (!getAllowedFrontendOrigins().has(parsed.origin)) {
+            return undefined;
+        }
+
+        return parsed.toString();
+    } catch {
+        return undefined;
+    }
+}
 
 export function createAuthRouter(
     sessionStore: SessionStore,
@@ -39,6 +87,8 @@ export function createAuthRouter(
         if (!pkceData) {
             throw new Error('Invalid or expired state');
         }
+
+        const returnTo = pkceData.return_to;
 
         await sessionStore.deletePKCEData(state);
 
@@ -143,6 +193,7 @@ export function createAuthRouter(
 
         return {
             sessionId,
+            returnTo,
             user: {
                 sub: claims.sub,
                 role: primaryRole,
@@ -165,11 +216,13 @@ export function createAuthRouter(
         try {
             const state = generateState();
             const { verifier, challenge } = generatePKCEPair();
+            const returnTo = getSafeReturnTo(req.query.returnTo ?? req.query.redirectTo);
 
             // Store PKCE data server-side
             await sessionStore.setPKCEData(state, {
                 state,
                 code_verifier: verifier,
+                return_to: returnTo,
             });
 
             // Build Keycloak authorization URL
@@ -199,18 +252,20 @@ export function createAuthRouter(
         try {
             const code = typeof req.query.code === 'string' ? req.query.code : '';
             const state = typeof req.query.state === 'string' ? req.query.state : '';
+            const frontendUrl = getFrontendUrl();
 
             if (!code || !state) {
-                return res.redirect(`${process.env.FRONTEND_URL || 'http://127.0.0.1:3000'}/login?auth=missing`);
+                return res.redirect(`${frontendUrl}/login?auth=missing`);
             }
 
-            const { user } = await completeCallback(code, state, res);
-            const frontendUrl = process.env.FRONTEND_URL || 'http://127.0.0.1:3000';
-            console.log(`[Auth] GET /callback: Redirecting ${user.role} to ${ROLE_HOME[user.role]}`);
-            res.redirect(`${frontendUrl}${ROLE_HOME[user.role] ?? '/login'}`);
+            const { user, returnTo } = await completeCallback(code, state, res);
+            const roleHome = ROLE_HOME[user.role] ?? '/login';
+            const redirectTarget = returnTo || `${frontendUrl}${roleHome}`;
+            console.log(`[Auth] GET /callback: Redirecting ${user.role} to ${redirectTarget}`);
+            res.redirect(redirectTarget);
         } catch (error) {
             console.error('[Auth] Callback redirect error:', error);
-            const frontendUrl = process.env.FRONTEND_URL || 'http://127.0.0.1:3000';
+            const frontendUrl = getFrontendUrl();
             res.redirect(`${frontendUrl}/login?auth=failed`);
         }
     });
@@ -282,7 +337,7 @@ export function createAuthRouter(
             const keycloakLogoutUrl =
                 `${process.env.KEYCLOAK_URL}/realms/${process.env.KEYCLOAK_REALM}` +
                 `/protocol/openid-connect/logout` +
-                `?post_logout_redirect_uri=${encodeURIComponent(process.env.FRONTEND_URL + '/login')}` +
+                `?post_logout_redirect_uri=${encodeURIComponent(getFrontendUrl() + '/login')}` +
                 `&client_id=${process.env.KEYCLOAK_CLIENT_ID}` +
                 (idTokenHint ? `&id_token_hint=${encodeURIComponent(idTokenHint)}` : '');
 
