@@ -1,11 +1,10 @@
 /**
  * Database service layer for authentication and identity operations.
- * Handles CRUD operations on auth_subjects, doctors, and patients.
+ * Handles CRUD operations on auth_subjects and user profile provisioning.
  *
  * NOTE: auth_subjects is a legacy OIDC table that is not modelled in
- * schema.prisma. Operations against it use prisma.$queryRaw / $executeRaw
- * with tagged-template parameterised queries (safe from SQL injection).
- * All other operations use standard Prisma model queries.
+ * schema.prisma. Operations against it use prisma.$queryRaw.
+ * Profile writes use only Prisma model fields from schema.prisma.
  */
 
 import { prisma } from '../lib/prisma';
@@ -336,7 +335,7 @@ export class AuthService {
           select: { doctorId: true },
         });
 
-        const doctor = await tx.doctor.upsert({
+        await tx.doctor.upsert({
           where: { userId: user.id },
           create: {
             userId: user.id,
@@ -348,17 +347,13 @@ export class AuthService {
         });
 
         createdDoctorProfile = !existingDoctor;
-
-        await tx.$executeRaw(
-          Prisma.sql`UPDATE doctor SET auth_subject_id = ${authSubject.id} WHERE doctor_id = ${doctor.doctorId}`
-        );
       } else if (role === 'patient') {
         const existingPatient = await tx.patient.findUnique({
           where: { userId: user.id },
           select: { id: true },
         });
 
-        const patient = await tx.patient.upsert({
+        await tx.patient.upsert({
           where: { userId: user.id },
           create: {
             userId: user.id,
@@ -370,10 +365,6 @@ export class AuthService {
         });
 
         createdPatientProfile = !existingPatient;
-
-        await tx.$executeRaw(
-          Prisma.sql`UPDATE patients SET auth_subject_id = ${authSubject.id} WHERE id = ${patient.id}`
-        );
       }
 
       return {
@@ -421,10 +412,8 @@ export class AuthService {
   }
 
   /**
-   * Link an auth subject to a doctor record by email.
-   * Returns true if link was created/updated, false if doctor not found.
-   * Note: auth_subject_id is a legacy OIDC column not in schema.prisma;
-   * it is updated via $executeRaw.
+   * Ensure doctor profile exists for a doctor user by email.
+   * Returns true when ensured, false for non-doctor users.
    */
   async linkAuthSubjectToDoctor(
     authSubjectId: number,
@@ -445,11 +434,16 @@ export class AuthService {
       throw new Error(`Cannot link doctor auth subject: app user not found for email ${normalizedEmail}`);
     }
 
+    const authSubject = await this.getAuthSubjectById(authSubjectId);
+    if (!authSubject) {
+      throw new Error(`Auth subject not found: ${authSubjectId}`);
+    }
+
     if (user.role !== 'doctor') {
       return false;
     }
 
-    const doctor = await prisma.doctor.upsert({
+    await prisma.doctor.upsert({
       where: { userId: user.id },
       create: {
         userId: user.id,
@@ -460,15 +454,12 @@ export class AuthService {
       },
     });
 
-    await prisma.$executeRaw(
-      Prisma.sql`UPDATE doctor SET auth_subject_id = ${authSubjectId} WHERE doctor_id = ${doctor.doctorId}`
-    );
     return true;
   }
 
   /**
-   * Link an auth subject to a patient record by email.
-   * Returns true if link was created/updated, false if patient not found.
+   * Ensure patient profile exists for a patient user by email.
+   * Returns true when ensured, false for non-patient users.
    */
   async linkAuthSubjectToPatient(
     authSubjectId: number,
@@ -489,11 +480,16 @@ export class AuthService {
       throw new Error(`Cannot link patient auth subject: app user not found for email ${normalizedEmail}`);
     }
 
+    const authSubject = await this.getAuthSubjectById(authSubjectId);
+    if (!authSubject) {
+      throw new Error(`Auth subject not found: ${authSubjectId}`);
+    }
+
     if (user.role !== 'patient') {
       return false;
     }
 
-    const patient = await prisma.patient.upsert({
+    await prisma.patient.upsert({
       where: { userId: user.id },
       create: {
         userId: user.id,
@@ -504,37 +500,32 @@ export class AuthService {
       },
     });
 
-    await prisma.$executeRaw(
-      Prisma.sql`UPDATE patients SET auth_subject_id = ${authSubjectId} WHERE id = ${patient.id}`
-    );
     return true;
   }
 
   /**
-   * Get doctor record linked to an auth subject.
+   * Legacy helper retained for compatibility.
+   * No doctor/auth_subject relation exists in current Prisma schema.
    */
   async getDoctorByAuthSubject(authSubjectId: number): Promise<unknown | null> {
-    const rows = await prisma.$queryRaw<unknown[]>(
-      Prisma.sql`SELECT * FROM doctor WHERE auth_subject_id = ${authSubjectId}`
-    );
-    return rows[0] ?? null;
+    void authSubjectId;
+    return null;
   }
 
   /**
-   * Get patient record linked to an auth subject.
+   * Legacy helper retained for compatibility.
+   * No patient/auth_subject relation exists in current Prisma schema.
    */
   async getPatientByAuthSubject(authSubjectId: number): Promise<unknown | null> {
-    const rows = await prisma.$queryRaw<unknown[]>(
-      Prisma.sql`SELECT * FROM patients WHERE auth_subject_id = ${authSubjectId}`
-    );
-    return rows[0] ?? null;
+    void authSubjectId;
+    return null;
   }
 
   /**
    * Delete an auth subject (cascades based on FK constraints).
    */
   async deleteAuthSubject(id: number): Promise<void> {
-    await prisma.$executeRaw(
+    await prisma.$queryRaw(
       Prisma.sql`DELETE FROM auth_subjects WHERE id = ${id}`
     );
   }
