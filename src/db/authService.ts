@@ -36,6 +36,7 @@ export interface KeycloakLoginSyncResult {
   user: {
     id: bigint;
     email: string;
+    keycloakSub: string | null;
     firstName: string;
     lastName: string;
     role: UserRole;
@@ -296,6 +297,11 @@ export class AuthService {
     claims: UserClaims,
     role: UserRole
   ): Promise<KeycloakLoginSyncResult> {
+    const keycloakSub = claims.sub?.trim();
+    if (!keycloakSub) {
+      throw new Error('Keycloak token is missing a subject');
+    }
+
     const email = this.normalizeEmail(claims.email);
     if (!email) {
       throw new Error('Keycloak token is missing an email address');
@@ -304,27 +310,41 @@ export class AuthService {
     const { firstName, lastName } = this.resolveNameParts(claims);
 
     return prisma.$transaction(async (tx) => {
-      const authSubject = await this.upsertAuthSubjectInTx(tx, claims.sub);
+      const authSubject = await this.upsertAuthSubjectInTx(tx, keycloakSub);
 
-      const existingUser = await tx.user.findUnique({
-        where: { email },
+      const existingUserBySub = await tx.user.findUnique({
+        where: { keycloakSub },
         select: { id: true },
       });
 
-      const user = await tx.user.upsert({
-        where: { email },
-        create: {
-          email,
-          firstName,
-          lastName,
-          role,
-        },
-        update: {
-          firstName,
-          lastName,
-          role,
-        },
-      });
+      const existingUserByEmail = existingUserBySub
+        ? null
+        : await tx.user.findUnique({
+            where: { email },
+            select: { id: true },
+          });
+
+      const existingUser = existingUserBySub ?? existingUserByEmail;
+      const user = existingUser
+        ? await tx.user.update({
+            where: { id: existingUser.id },
+            data: {
+              email,
+              keycloakSub,
+              firstName,
+              lastName,
+              role,
+            },
+          })
+        : await tx.user.create({
+            data: {
+              email,
+              keycloakSub,
+              firstName,
+              lastName,
+              role,
+            },
+          });
 
       let createdDoctorProfile = false;
       let createdPatientProfile = false;
@@ -372,6 +392,7 @@ export class AuthService {
         user: {
           id: user.id,
           email: user.email,
+          keycloakSub: user.keycloakSub,
           firstName: user.firstName,
           lastName: user.lastName,
           role: user.role,

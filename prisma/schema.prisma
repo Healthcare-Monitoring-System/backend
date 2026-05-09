@@ -25,6 +25,7 @@ model Organization {
 model User {
   id             BigInt      @id @default(autoincrement())
   email          String      @unique
+  keycloakSub    String?     @unique @map("keycloak_sub")
   firstName      String      @map("first_name")
   lastName       String      @map("last_name")
   role           UserRole

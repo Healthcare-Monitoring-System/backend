@@ -184,6 +184,7 @@ export function createAdminRouter(authService: AuthService): Router {
         const u = await tx.user.create({
           data: {
             email: body.email.toLowerCase(),
+            keycloakSub: sub,
             firstName: body.firstName,
             lastName: body.lastName,
             role: body.role,

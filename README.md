@@ -605,6 +605,39 @@ The `pg` library handles connection pooling automatically via `Pool`:
 - Check email_verified flag in Keycloak
 - Ensure no typos or case mismatches
 
+## Keycloak Identity Sync Validation
+
+Run migration `postgres/migrations/010_keycloak_identity_sync.sql` before deploying backend code that uses `users.keycloak_sub`.
+
+```sql
+-- Columns and uniqueness constraints expected by the login sync.
+SELECT column_name, is_nullable, data_type
+FROM information_schema.columns
+WHERE table_name = 'users'
+  AND column_name IN ('email', 'first_name', 'last_name', 'keycloak_sub')
+ORDER BY column_name;
+
+SELECT conname
+FROM pg_constraint
+WHERE conrelid = 'users'::regclass
+  AND conname IN ('users_email_key', 'users_keycloak_sub_key');
+
+-- Any placeholder rows should be reviewed and corrected from Keycloak/admin data.
+SELECT id, email, first_name, last_name, role, keycloak_sub
+FROM users
+WHERE email LIKE 'local-user-%@placeholder.invalid'
+   OR first_name = 'Unknown'
+   OR last_name = 'User';
+
+-- Role profile rows should exist only where required by the app role.
+SELECT u.id, u.email, u.role, u.keycloak_sub, d.doctor_id, p.id AS patient_id
+FROM users u
+LEFT JOIN doctor d ON d.user_id = u.id
+LEFT JOIN patients p ON p.user_id = u.id
+WHERE u.role IN ('doctor', 'patient', 'admin')
+ORDER BY u.id;
+```
+
 ### "Invalid or expired state"
 - State expires after 1 hour
 - User may have taken too long to authenticate

@@ -290,6 +290,7 @@ CREATE TABLE public.organizations (
 CREATE TABLE public.users (
 	id int8 GENERATED ALWAYS AS IDENTITY( INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START 1 CACHE 1 NO CYCLE) NOT NULL,
 	email text NOT NULL,
+	keycloak_sub text NULL,
 	first_name text NOT NULL,
 	last_name text NOT NULL,
 	"role" public."user_role" NOT NULL,
@@ -302,6 +303,7 @@ CREATE TABLE public.users (
 	created_at timestamptz DEFAULT now() NOT NULL,
 	updated_at timestamptz DEFAULT now() NOT NULL,
 	CONSTRAINT users_email_key UNIQUE (email),
+	CONSTRAINT users_keycloak_sub_key UNIQUE (keycloak_sub),
 	CONSTRAINT users_pkey PRIMARY KEY (id),
 	CONSTRAINT users_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES public.organizations(id) ON DELETE SET NULL
 );
