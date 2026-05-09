@@ -14,6 +14,8 @@ export interface UserClaims {
   name: string;
   given_name?: string;
   family_name?: string;
+  first_name?: string;
+  last_name?: string;
   email: string;
 }
 
@@ -94,10 +96,16 @@ export function extractClaims(decodedToken: any): UserClaims {
   return {
     sub: decodedToken.sub,
     roles: roles.length > 0 ? roles : [],
-    preferred_username: decodedToken.preferred_username || '',
-    name: decodedToken.name || '',
-    given_name: decodedToken.given_name,
-    family_name: decodedToken.family_name,
+    preferred_username: decodedToken.preferred_username || decodedToken.email || '',
+    name:
+      decodedToken.name ||
+      [decodedToken.given_name || decodedToken.first_name, decodedToken.family_name || decodedToken.last_name]
+        .filter(Boolean)
+        .join(' '),
+    given_name: decodedToken.given_name || decodedToken.first_name,
+    family_name: decodedToken.family_name || decodedToken.last_name,
+    first_name: decodedToken.first_name || decodedToken.given_name,
+    last_name: decodedToken.last_name || decodedToken.family_name,
     email: decodedToken.email || '',
   };
 }
@@ -109,7 +117,7 @@ export function extractClaims(decodedToken: any): UserClaims {
 export function getPrimaryRole(roles: string[]): string {
   if (roles.includes('admin')) return 'admin';
   if (roles.includes('doctor')) return 'doctor';
-  if (roles.includes('medical')) return 'medical';
+  if (roles.includes('medical')) return 'doctor';
   if (roles.includes('patient')) return 'patient';
   if (roles.includes('unapproved')) return 'unapproved';
   return 'user'; // Default role

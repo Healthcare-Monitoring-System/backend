@@ -67,34 +67,42 @@ export function createAuthRouter(
             throw new Error('No access token or ID token in response');
         }
 
-        const decodedToken = await verifyToken(access_token);
-        const claims = extractClaims(decodedToken);
+        const accessClaims = extractClaims(await verifyToken(access_token));
+        const idClaims = extractClaims(await verifyToken(idToken));
+        const claims = {
+            ...idClaims,
+            ...accessClaims,
+            roles: accessClaims.roles.length > 0 ? accessClaims.roles : idClaims.roles,
+            preferred_username: accessClaims.preferred_username || idClaims.preferred_username,
+            name: accessClaims.name || idClaims.name,
+            given_name: accessClaims.given_name || idClaims.given_name,
+            family_name: accessClaims.family_name || idClaims.family_name,
+            first_name: accessClaims.first_name || idClaims.first_name,
+            last_name: accessClaims.last_name || idClaims.last_name,
+            email: accessClaims.email || idClaims.email,
+        };
         const primaryRole = getPrimaryRole(claims.roles);
         if (!ROLE_HOME[primaryRole]) {
             throw new Error(`No supported application role found in Keycloak token. Roles: ${claims.roles.join(', ') || 'none'}`);
         }
 
-        let authSubject;
-        try {
-            authSubject = await authService.upsertAuthSubject(claims.sub);
-        } catch (dbError) {
-            console.error('Database error upserting auth subject:', dbError);
+        const syncResult = await authService.syncKeycloakLogin(claims, primaryRole as 'doctor' | 'patient' | 'admin' | 'h_admin');
+
+        if (syncResult.createdUser) {
+            console.log(`[Auth] Created new user: ${syncResult.user.email}`);
+        } else {
+            console.log(`[Auth] Updated existing user: ${syncResult.user.email}`);
         }
 
-        if (authSubject) {
-            try {
-                if (primaryRole === 'doctor' || primaryRole === 'medical') {
-                    await authService.linkAuthSubjectToDoctor(authSubject.id, claims.email);
-                } else if (primaryRole === 'patient') {
-                    await authService.linkAuthSubjectToPatient(authSubject.id, claims.email);
-                }
-                // admin and h_admin roles don't need linking - they're system/organization admins
-            } catch (linkError) {
-                console.error('Error linking auth subject:', linkError);
-            }
+        if (syncResult.createdDoctorProfile) {
+            console.log(`[Auth] Created doctor profile: ${syncResult.user.email}`);
         }
 
-        const authSubjectId = authSubject?.id === undefined ? undefined : Number(authSubject.id);
+        if (syncResult.createdPatientProfile) {
+            console.log(`[Auth] Created patient profile: ${syncResult.user.email}`);
+        }
+
+        const authSubjectId = syncResult.authSubject?.id === undefined ? undefined : Number(syncResult.authSubject.id);
         const sessionId = randomBytes(32).toString('hex');
         const sessionData = {
             sub: claims.sub,
