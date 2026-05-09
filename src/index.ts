@@ -20,6 +20,7 @@ import { errorHandler } from './middleware/errorHandler';
 
 import { createAuthRouter } from './routes/auth';
 import { createAdminRouter } from './routes/admin';
+import adminDashboardRouter from './routes/adminDashboard';
 import patientsRouter     from './routes/patients';
 import doctorsRouter      from './routes/doctors';
 import devicesRouter      from './routes/devices';
@@ -73,6 +74,7 @@ app.use('/api/v1/doctors',       doctorsRouter);
 app.use('/api/v1/devices',       devicesRouter);
 app.use('/api/v1/alerts',        alertsRouter);
 app.use('/api/v1/vitals',        vitalsRouter);
+app.use('/api/v1/admin/dashboard', adminDashboardRouter);
 app.use('/api/v1/organizations', organizationsRouter);
 app.use('/api/v1/audit-events',  auditEventsRouter);
 app.use('/api/v1/assign-req',    assignReqRouter);
