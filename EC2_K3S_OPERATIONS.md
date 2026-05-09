@@ -194,6 +194,53 @@ Internal cluster check:
 sudo kubectl run backend-health-check --rm -i --restart=Never --image=curlimages/curl:8.17.0 -- curl -fsS http://backend-api.d2.svc.cluster.local:8000/api/v1/
 ```
 
+## Database Access For Local Tools
+
+The databases are not exposed publicly. The EC2 server runs persistent localhost-only forwarding services:
+
+```text
+EC2 127.0.0.1:15432 -> Kubernetes svc/d2-postgres:5432
+EC2 127.0.0.1:18086 -> Kubernetes svc/d2-influxdb:8086
+```
+
+Recommended developer tunnel from laptop:
+
+```bash
+ssh -N -L 15432:127.0.0.1:15432 -L 18086:127.0.0.1:18086 ubuntu@52.77.254.88
+```
+
+PostgreSQL settings for DBeaver/TablePlus/pgAdmin:
+
+```text
+Host: 127.0.0.1
+Port: 15432
+Database: d2_vitals
+Username: value of DB_USER from d2-secrets
+Password: value of DB_PASSWORD from d2-secrets
+```
+
+InfluxDB settings:
+
+```text
+URL: http://127.0.0.1:18086
+Org: d2
+Bucket: vitals
+Username: value of INFLUX_ADMIN_USER from d2-secrets
+Password: value of INFLUX_ADMIN_PASSWORD from d2-secrets
+Token: value of INFLUX_TOKEN from d2-secrets
+```
+
+Read credentials from the EC2 server:
+
+```bash
+sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.DB_USER}' | base64 -d; echo
+sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.DB_NAME}' | base64 -d; echo
+sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.DB_PASSWORD}' | base64 -d; echo
+sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.INFLUX_ADMIN_USER}' | base64 -d; echo
+sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.INFLUX_ADMIN_PASSWORD}' | base64 -d; echo
+sudo kubectl -n d2 get secret d2-secrets -o jsonpath='{.data.INFLUX_TOKEN}' | base64 -d; echo
+```
+
 ## Useful Debug Commands
 
 ```bash
