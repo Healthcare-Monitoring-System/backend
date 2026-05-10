@@ -7,6 +7,7 @@ export interface SessionData {
   sub: string; // OIDC subject
   role: string; // User role (patient, doctor, admin, etc.)
   roles: string[]; // All roles from the token
+  app_user_id?: number; // Numeric Postgres users.id for the current app account
   preferred_username: string;
   name: string;
   given_name?: string;
