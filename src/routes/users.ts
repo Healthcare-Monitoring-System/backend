@@ -14,10 +14,30 @@ const UpdateUserSchema = z.object({
   gender:     z.enum(['male', 'female']).nullable().optional(),
 });
 
+// UUID pattern (Keycloak sub)
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Resolve a user by BigInt row ID or Keycloak sub UUID. */
+async function resolveUserId(param: string): Promise<bigint> {
+  if (UUID_RE.test(param)) {
+    const user = await prisma.user.findUnique({
+      where: { keycloakSub: param },
+      select: { id: true },
+    });
+    if (!user) {
+      const err: AppError = new Error('User not found');
+      err.statusCode = 404;
+      throw err;
+    }
+    return user.id;
+  }
+  return BigInt(param);
+}
+
 // ── PATCH /users/:userId ────────────────────────────────────────────────────
 router.patch('/:userId', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const userId = BigInt(req.params.userId);
+    const userId = await resolveUserId(req.params.userId);
     const body = UpdateUserSchema.parse(req.body);
 
     const data: Record<string, unknown> = {};
@@ -61,7 +81,7 @@ router.patch('/:userId', async (req: Request, res: Response, next: NextFunction)
 // ── GET /users/:userId ──────────────────────────────────────────────────────
 router.get('/:userId', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const userId = BigInt(req.params.userId);
+    const userId = await resolveUserId(req.params.userId);
 
     const user = await prisma.user.findUnique({
       where: { id: userId },
