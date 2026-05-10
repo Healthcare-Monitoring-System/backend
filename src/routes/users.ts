@@ -1,6 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
-import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { AppError } from '../middleware/errorHandler';
 
@@ -21,13 +20,13 @@ router.patch('/:userId', async (req: Request, res: Response, next: NextFunction)
     const userId = BigInt(req.params.userId);
     const body = UpdateUserSchema.parse(req.body);
 
-    const data: Prisma.UserUpdateInput = {};
-    if (body.firstName !== undefined) data.firstName = body.firstName;
-    if (body.lastName  !== undefined) data.lastName  = body.lastName;
-    if (body.avatarUrl !== undefined) data.avatarUrl = body.avatarUrl;
-    if (body.contactNo !== undefined) data.contactNo = body.contactNo;
-    if (body.gender    !== undefined) data.gender    = body.gender;
-    if (body.birthDay  !== undefined) {
+    const data: Record<string, unknown> = {};
+    if (body.firstName  !== undefined) data.firstName  = body.firstName;
+    if (body.lastName   !== undefined) data.lastName   = body.lastName;
+    if (body.avatarUrl  !== undefined) data.avatarUrl  = body.avatarUrl;
+    if (body.contactNo  !== undefined) data.contactNo  = body.contactNo;
+    if (body.gender     !== undefined) data.gender     = body.gender;
+    if (body.birthDay   !== undefined) {
       data.birthDay = body.birthDay ? new Date(body.birthDay) : null;
     }
 
@@ -55,12 +54,11 @@ router.patch('/:userId', async (req: Request, res: Response, next: NextFunction)
       organizationId: updated.organizationId?.toString() ?? null,
     });
   } catch (err) {
-    console.error('[PATCH /users/:userId] Error:', req.params.userId, err);
     next(err);
   }
 });
 
-// GET /users/:userId
+// ── GET /users/:userId ──────────────────────────────────────────────────────
 router.get('/:userId', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const userId = BigInt(req.params.userId);
@@ -103,10 +101,11 @@ router.get('/:userId', async (req: Request, res: Response, next: NextFunction) =
       domainId,
     });
   } catch (err) {
-    console.error('[GET /users/:userId] Error:', req.params.userId, err);
     next(err);
   }
 });
+
+// ── POST /users ─────────────────────────────────────────────────────────────
 const CreateUserSchema = z.object({
   firstName:  z.string().min(1),
   lastName:   z.string().min(1),
