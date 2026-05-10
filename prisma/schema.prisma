@@ -237,7 +237,6 @@ enum UserRole {
   patient
   admin
   h_admin
-  unapproved
 
   @@map("user_role")
 }

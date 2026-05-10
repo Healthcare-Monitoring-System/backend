@@ -38,7 +38,7 @@ type LoginFlowResult = {
     user: {
         id?: string;
         sub: string;
-        role: 'doctor' | 'patient' | 'admin' | 'h_admin' | 'unapproved';
+        role: 'doctor' | 'patient' | 'admin' | 'h_admin';
         roles: string[];
         preferred_username?: string;
         name?: string;
@@ -98,7 +98,7 @@ async function resolveAppUserBySessionClaims(claims: {
     given_name?: string;
     family_name?: string;
     name?: string;
-    role: 'doctor' | 'patient' | 'admin' | 'h_admin' | 'unapproved';
+    role: 'doctor' | 'patient' | 'admin' | 'h_admin';
 }) {
     const normalizedEmail = claims.email?.trim().toLowerCase();
     const user = await prisma.user.findFirst({
@@ -147,7 +147,7 @@ async function resolveAppUserBySessionClaims(claims: {
     };
 }
 
-async function loadAppUserById(userId: number, role: 'doctor' | 'patient' | 'admin' | 'h_admin' | 'unapproved') {
+async function loadAppUserById(userId: number, role: 'doctor' | 'patient' | 'admin' | 'h_admin') {
     const user = await prisma.user.findUnique({
         where: { id: BigInt(userId) },
         select: {
@@ -252,7 +252,7 @@ export function createAuthRouter(
         if (!ROLE_HOME[primaryRole]) {
             throw new Error(`No supported application role found in Keycloak token. Roles: ${claims.roles.join(', ') || 'none'}`);
         }
-        const appRole = primaryRole as 'doctor' | 'patient' | 'admin' | 'h_admin' | 'unapproved';
+        const appRole = primaryRole as 'doctor' | 'patient' | 'admin' | 'h_admin';
 
         const syncResult = await authService.syncKeycloakLogin(claims, appRole);
 
