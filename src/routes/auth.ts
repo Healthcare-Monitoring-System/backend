@@ -16,6 +16,7 @@ import {
     getSessionId,
 } from '../auth/middleware';
 import { AuthService } from '../db/authService';
+import { prisma } from '../lib/prisma';
 import { stringify } from 'qs';
 import { isLocalFrontendOrigin, isAllowedFrontendOrigin } from '../auth/frontendOrigins';
 
@@ -35,6 +36,7 @@ type LoginFlowResult = {
     sessionId: string;
     returnTo?: string;
     user: {
+        id?: string;
         sub: string;
         role: 'doctor' | 'patient' | 'admin' | 'h_admin';
         roles: string[];
@@ -85,6 +87,104 @@ function getExchangeRedirectTo(returnTo: string, fallbackPath: string): string {
     const returnToUrl = new URL(returnTo);
     const dest = getSafeRedirectPath(returnToUrl.searchParams.get('dest'), fallbackPath);
     return new URL(dest, returnToUrl.origin).toString();
+}
+
+async function resolveAppUserBySessionClaims(claims: {
+    sub: string;
+    email?: string;
+    preferred_username?: string;
+    first_name?: string;
+    last_name?: string;
+    given_name?: string;
+    family_name?: string;
+    name?: string;
+    role: 'doctor' | 'patient' | 'admin' | 'h_admin';
+}) {
+    const normalizedEmail = claims.email?.trim().toLowerCase();
+    const user = await prisma.user.findFirst({
+        where: normalizedEmail
+            ? {
+                OR: [
+                    { email: normalizedEmail },
+                    { keycloakSub: claims.sub },
+                ],
+            }
+            : { keycloakSub: claims.sub },
+        select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            role: true,
+            avatarUrl: true,
+            contactNo: true,
+            birthDay: true,
+            gender: true,
+            organizationId: true,
+            doctor: { select: { doctorId: true } },
+            patient: { select: { id: true } },
+        },
+    });
+
+    const domainId =
+        user?.role === 'doctor' ? user.doctor?.doctorId?.toString() :
+        user?.role === 'patient' ? user.patient?.id?.toString() :
+        undefined;
+
+    return {
+        id: user?.id.toString(),
+        firstName: user?.firstName ?? claims.first_name ?? claims.given_name,
+        lastName: user?.lastName ?? claims.last_name ?? claims.family_name,
+        name: user ? `${user.firstName} ${user.lastName}` : (claims.name || claims.preferred_username || claims.email || 'MediPulse User'),
+        email: user?.email ?? claims.email ?? '',
+        role: claims.role,
+        avatarUrl: user?.avatarUrl ?? null,
+        contactNo: user?.contactNo ?? null,
+        birthDay: user?.birthDay?.toISOString().split('T')[0] ?? null,
+        gender: user?.gender ?? null,
+        organizationId: user?.organizationId?.toString() ?? null,
+        domainId,
+    };
+}
+
+async function loadAppUserById(userId: number, role: 'doctor' | 'patient' | 'admin' | 'h_admin') {
+    const user = await prisma.user.findUnique({
+        where: { id: BigInt(userId) },
+        select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            role: true,
+            avatarUrl: true,
+            contactNo: true,
+            birthDay: true,
+            gender: true,
+            organizationId: true,
+            doctor: { select: { doctorId: true } },
+            patient: { select: { id: true } },
+        },
+    });
+
+    const domainId =
+        user?.role === 'doctor' ? user.doctor?.doctorId?.toString() :
+        user?.role === 'patient' ? user.patient?.id?.toString() :
+        undefined;
+
+    return {
+        id: user?.id.toString(),
+        firstName: user?.firstName,
+        lastName: user?.lastName,
+        name: user ? `${user.firstName} ${user.lastName}` : 'MediPulse User',
+        email: user?.email ?? '',
+        role,
+        avatarUrl: user?.avatarUrl ?? null,
+        contactNo: user?.contactNo ?? null,
+        birthDay: user?.birthDay?.toISOString().split('T')[0] ?? null,
+        gender: user?.gender ?? null,
+        organizationId: user?.organizationId?.toString() ?? null,
+        domainId,
+    };
 }
 
 export function createAuthRouter(
@@ -171,11 +271,21 @@ export function createAuthRouter(
         }
 
         const authSubjectId = syncResult.authSubject?.id === undefined ? undefined : Number(syncResult.authSubject.id);
+        const resolvedUser = await resolveAppUserBySessionClaims({
+            sub: claims.sub,
+            email: claims.email,
+            preferred_username: claims.preferred_username,
+            first_name: claims.first_name,
+            last_name: claims.last_name,
+            name: claims.name,
+            role: appRole,
+        });
         const sessionId = randomBytes(32).toString('hex');
         const sessionData = {
             sub: claims.sub,
             role: appRole,
             roles: claims.roles,
+            app_user_id: resolvedUser.id ? Number(resolvedUser.id) : undefined,
             preferred_username: claims.preferred_username,
             name: claims.name,
             given_name: claims.given_name,
@@ -213,6 +323,7 @@ export function createAuthRouter(
             sessionId,
             returnTo,
             user: {
+                id: resolvedUser.id,
                 sub: claims.sub,
                 role: appRole,
                 roles: claims.roles,
@@ -286,7 +397,7 @@ export function createAuthRouter(
                 await sessionStore.setAuthExchangeCode(exchangeCode, {
                     token: flow.sessionId,
                     user: {
-                        id: flow.user.sub,
+                        id: flow.user.id ?? flow.user.sub,
                         email: flow.user.email ?? '',
                         role: flow.user.role,
                         firstName: flow.user.given_name || flow.user.preferred_username || flow.user.name,
@@ -475,11 +586,22 @@ export function createAuthRouter(
             });
         }
 
+        const resolvedUser = await resolveAppUserBySessionClaims({
+            sub: session.sub,
+            email: session.email,
+            preferred_username: session.preferred_username,
+            name: session.name,
+            role: session.role as LoginFlowResult['user']['role'],
+        });
+        const sessionUser = session.app_user_id ? await loadAppUserById(session.app_user_id, session.role as LoginFlowResult['user']['role']) : null;
+        const activeUser = sessionUser?.id ? sessionUser : resolvedUser;
+
         res.json({
             success: true,
             user: {
+                id: activeUser.id,
                 sub: session.sub,
-                role: session.role,
+                role: session.role as LoginFlowResult['user']['role'],
                 roles: session.roles,
                 preferred_username: session.preferred_username,
                 name: session.name,
@@ -487,6 +609,14 @@ export function createAuthRouter(
                 family_name: session.family_name,
                 email: session.email,
                 auth_subject_id: session.auth_subject_id === undefined ? undefined : Number(session.auth_subject_id),
+                firstName: activeUser.firstName,
+                lastName: activeUser.lastName,
+                avatarUrl: activeUser.avatarUrl,
+                contactNo: activeUser.contactNo,
+                birthDay: activeUser.birthDay,
+                gender: activeUser.gender,
+                organizationId: activeUser.organizationId,
+                domainId: activeUser.domainId,
             },
         });
     });
