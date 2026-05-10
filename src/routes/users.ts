@@ -5,6 +5,32 @@ import { AppError } from '../middleware/errorHandler';
 
 const router = Router();
 
+// UUID pattern — Keycloak subs look like this
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Resolve a users.id (BigInt) from either:
+ *  - a numeric string  → parse as BigInt directly
+ *  - a Keycloak sub UUID → raw SQL lookup on keycloak_sub column
+ *
+ * Raw SQL is intentional: bypasses Prisma generated-client type issues
+ * when the server Prisma client predates the keycloakSub field addition.
+ */
+async function resolveUserId(param: string): Promise<bigint> {
+  if (UUID_RE.test(param)) {
+    const rows = await prisma.$queryRaw<Array<{ id: bigint }>>`
+      SELECT id FROM users WHERE keycloak_sub = ${param} LIMIT 1
+    `;
+    if (!rows.length) {
+      const err: AppError = new Error('User not found');
+      err.statusCode = 404;
+      throw err;
+    }
+    return rows[0].id;
+  }
+  return BigInt(param);
+}
+
 const UpdateUserSchema = z.object({
   firstName:  z.string().min(1).optional(),
   lastName:   z.string().optional(),
@@ -17,7 +43,7 @@ const UpdateUserSchema = z.object({
 // ── PATCH /users/:userId ────────────────────────────────────────────────────
 router.patch('/:userId', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const userId = BigInt(req.params.userId);
+    const userId = await resolveUserId(req.params.userId);
     const body = UpdateUserSchema.parse(req.body);
 
     const data: Record<string, unknown> = {};
@@ -61,7 +87,7 @@ router.patch('/:userId', async (req: Request, res: Response, next: NextFunction)
 // ── GET /users/:userId ──────────────────────────────────────────────────────
 router.get('/:userId', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const userId = BigInt(req.params.userId);
+    const userId = await resolveUserId(req.params.userId);
 
     const user = await prisma.user.findUnique({
       where: { id: userId },
@@ -172,7 +198,7 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
 // ── DELETE /users/:userId ────────────────────────────────────────────────────
 router.delete('/:userId', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const userId = BigInt(req.params.userId);
+    const userId = await resolveUserId(req.params.userId);
 
     // Cascade deletes depend on DB constraints. Here we do a simple deleteMany on related tables first.
     const user = await prisma.user.findUnique({ where: { id: userId } });
