@@ -16,9 +16,11 @@ import {
 import { AuthService } from "./db/authService";
 
 import express from "express";
+import type { Request } from "express";
 import { createProxyMiddleware } from "http-proxy-middleware";
 import cors from "cors";
 import http from "http";
+import type { ClientRequest } from "http";
 import { initSocket } from "./lib/socket";
 import { errorHandler } from "./middleware/errorHandler";
 import { getAllowedFrontendOrigins } from "./auth/frontendOrigins";
@@ -83,14 +85,16 @@ app.use(
     pathRewrite: {
       "^/auth": "",
     },
-    onProxyReq: (proxyReq, req) => {
-      // Dynamically set headers based on the incoming request
-      if (req.ip) proxyReq.setHeader("X-Forwarded-For", req.ip);
-      proxyReq.setHeader("X-Forwarded-Proto", "https");
-      proxyReq.setHeader(
-        "X-Forwarded-Host",
-        process.env.PUBLIC_GATEWAY_HOST || "api.medipulse.life",
-      );
+    on: {
+      proxyReq: (proxyReq: ClientRequest, req: Request) => {
+        // Dynamically set headers based on the incoming request
+        if (req.ip) proxyReq.setHeader("X-Forwarded-For", req.ip);
+        proxyReq.setHeader("X-Forwarded-Proto", "https");
+        proxyReq.setHeader(
+          "X-Forwarded-Host",
+          process.env.PUBLIC_GATEWAY_HOST || "api.medipulse.life",
+        );
+      },
     },
   }),
 );
