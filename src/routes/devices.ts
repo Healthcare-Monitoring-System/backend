@@ -156,38 +156,29 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
 });
 
 // ── POST /devices/:id/assign ──────────────────────────────────────────────────
+// A device has at most ONE row in patient_device_assignments.
+// - If a row already exists for this device, update patientId in place.
+// - If no row exists, create one.
+// This avoids unique-constraint errors and keeps the table clean (no history rows).
 router.post('/:id/assign', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const patientId = BigInt(z.string().parse(req.body.patientId));
     const deviceId  = req.params.id;
 
-    await prisma.$transaction(async (tx) => {
-      const now = new Date();
-
-      // Close any open assignment that belongs to a *different* patient
-      await tx.patientDeviceAssignment.updateMany({
-        where: { deviceId, validTo: null, NOT: { patientId } },
-        data:  { validTo: now },
-      });
-
-      // The DB has a unique constraint on (patient_id, device_id), so if this
-      // patient was ever assigned this device before (even with validTo set),
-      // we must reactivate that row rather than inserting a duplicate.
-      const existing = await tx.patientDeviceAssignment.findFirst({
-        where: { deviceId, patientId },
-      });
-
-      if (existing) {
-        await tx.patientDeviceAssignment.update({
-          where: { id: existing.id },
-          data:  { validFrom: now, validTo: null },
-        });
-      } else {
-        await tx.patientDeviceAssignment.create({
-          data: { deviceId, patientId, validFrom: now },
-        });
-      }
+    const existing = await prisma.patientDeviceAssignment.findFirst({
+      where: { deviceId },
     });
+
+    if (existing) {
+      await prisma.patientDeviceAssignment.update({
+        where: { id: existing.id },
+        data:  { patientId, validFrom: new Date(), validTo: null },
+      });
+    } else {
+      await prisma.patientDeviceAssignment.create({
+        data: { deviceId, patientId, validFrom: new Date() },
+      });
+    }
 
     const devices = await fetchDevices({ deviceId });
     res.json(formatDevice(devices[0]));
@@ -197,11 +188,11 @@ router.post('/:id/assign', async (req: Request, res: Response, next: NextFunctio
 });
 
 // ── DELETE /devices/:id/assign ────────────────────────────────────────────────
+// Unassigning deletes the row entirely — no history kept.
 router.delete('/:id/assign', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    await prisma.patientDeviceAssignment.updateMany({
-      where: { deviceId: req.params.id, validTo: null },
-      data:  { validTo: new Date() },
+    await prisma.patientDeviceAssignment.deleteMany({
+      where: { deviceId: req.params.id },
     });
 
     const devices = await fetchDevices({ deviceId: req.params.id });
