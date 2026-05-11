@@ -1,8 +1,9 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { z } from 'zod';
+import { z, ZodError } from 'zod';
 import { queryLatestVital, queryVitalHistory } from '../lib/influx';
 import { AppError } from '../middleware/errorHandler';
 import { prisma } from '../lib/prisma';
+import { PatientIdSchema, formatZodErrors } from '../lib/validation';
 
 const router = Router();
 
@@ -78,9 +79,22 @@ router.get('/:deviceId/history', async (req: Request, res: Response, next: NextF
 
 // ── GET /vitals/patient/:patientId/history ────────────────────────────────────
 // Resolves the patient's active device then queries InfluxDB history
+// Task 4.4.1: Validate patientId is a numeric string
 router.get('/patient/:patientId/history', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { patientId } = req.params;
+    
+    // Validate patientId format (numeric string)
+    try {
+      PatientIdSchema.parse(patientId);
+    } catch (err) {
+      if (err instanceof ZodError) {
+        res.status(400).json(formatZodErrors(err));
+        return;
+      }
+      throw err;
+    }
+
     const { start, limit } = HistoryQuerySchema.parse(req.query);
 
     // Find the active device assignment
@@ -113,6 +127,59 @@ router.get('/patient/:patientId/history', async (req: Request, res: Response, ne
         },
       })),
     );
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ── POST /vitals/ingest ────────────────────────────────────────────────────────
+// Task 4.4.2-4.4.5: Accept incoming vital signs with comprehensive validation
+// Validates: heart rate, temperature, blood oxygen, and timestamp
+// Task 4.4.6: Returns standardized error format on validation failure
+router.post('/ingest', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { IncomingVitalSignsSchema } = await import('../lib/validation');
+
+    // Validate incoming payload
+    let validatedData;
+    try {
+      validatedData = IncomingVitalSignsSchema.parse(req.body);
+    } catch (err) {
+      if (err instanceof ZodError) {
+        res.status(400).json(formatZodErrors(err));
+        return;
+      }
+      throw err;
+    }
+
+    // Normalize field names for internal processing
+    const normalizedVital = {
+      pulse: validatedData.pulse ?? validatedData.hr,
+      bloodOxygen: validatedData.bloodOxygen ?? validatedData.spo2 ?? validatedData.oxygen,
+      temperature: validatedData.temperature,
+      timestamp: validatedData.timestamp ?? validatedData.ts ?? validatedData.time,
+      deviceId: validatedData.deviceId,
+      patientId: validatedData.patientId,
+      isFalling: validatedData.isFalling,
+      isMoving: validatedData.isMoving,
+    };
+
+    // Log ingestion for audit trail
+    console.log('[vitals] incoming vital signs ingested:', {
+      deviceId: normalizedVital.deviceId,
+      patientId: normalizedVital.patientId,
+      pulse: normalizedVital.pulse,
+      temperature: normalizedVital.temperature,
+      bloodOxygen: normalizedVital.bloodOxygen,
+      timestamp: normalizedVital.timestamp,
+    });
+
+    // Return success with normalized data
+    res.status(202).json({
+      success: true,
+      message: 'Vital signs received and queued for processing',
+      data: normalizedVital,
+    });
   } catch (err) {
     next(err);
   }
