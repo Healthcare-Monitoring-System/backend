@@ -112,13 +112,14 @@ export function extractClaims(decodedToken: any): UserClaims {
 
 /**
  * Determine the primary role from the list of roles.
- * Priority: admin > doctor > medical > patient
+ * Priority: admin > h_admin > doctor > medical > patient > unapproved
+ * Defaults to 'unapproved' so new users without an assigned role are held for admin review.
  */
 export function getPrimaryRole(roles: string[]): string {
   if (roles.includes('admin')) return 'admin';
+  if (roles.includes('h_admin')) return 'h_admin';
   if (roles.includes('doctor')) return 'doctor';
   if (roles.includes('medical')) return 'doctor';
   if (roles.includes('patient')) return 'patient';
-  if (roles.includes('unapproved')) return 'unapproved';
-  return 'user'; // Default role
+  return 'unapproved'; // Default: new/unassigned users await admin approval
 }

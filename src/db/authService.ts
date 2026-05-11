@@ -325,6 +325,29 @@ export class AuthService {
           });
 
       const existingUser = existingUserBySub ?? existingUserByEmail;
+
+      // Determine the role to store in DB:
+      // - New users always start as 'unapproved' (pending admin review).
+      // - Existing users keep their current DB role UNLESS the JWT carries a
+      //   promoted role (doctor/patient/admin/h_admin) and their DB role is
+      //   still 'unapproved' — which means the admin already approved them in
+      //   Keycloak but the DB hasn't been updated yet (edge-case recovery).
+      // - Never downgrade an approved role back to 'unapproved' from the JWT.
+      let roleToStore: UserRole;
+      if (!existingUser) {
+        roleToStore = UserRole.unapproved;
+      } else {
+        const currentDbUser = await tx.user.findUnique({
+          where: { id: existingUser.id },
+          select: { role: true },
+        });
+        const currentDbRole = currentDbUser?.role ?? UserRole.unapproved;
+        const jwtIsPromoted = role !== UserRole.unapproved;
+        const dbIsUnapproved = currentDbRole === UserRole.unapproved;
+        // Allow JWT to promote an unapproved DB user; never demote an approved user.
+        roleToStore = jwtIsPromoted && dbIsUnapproved ? role : currentDbRole;
+      }
+
       const user = existingUser
         ? await tx.user.update({
             where: { id: existingUser.id },
@@ -333,7 +356,7 @@ export class AuthService {
               keycloakSub,
               firstName,
               lastName,
-              role,
+              role: roleToStore,
             },
           })
         : await tx.user.create({
@@ -342,14 +365,14 @@ export class AuthService {
               keycloakSub,
               firstName,
               lastName,
-              role,
+              role: roleToStore,
             },
           });
 
       let createdDoctorProfile = false;
       let createdPatientProfile = false;
 
-      if (role === 'doctor') {
+      if (roleToStore === 'doctor') {
         const existingDoctor = await tx.doctor.findUnique({
           where: { userId: user.id },
           select: { doctorId: true },
@@ -367,7 +390,7 @@ export class AuthService {
         });
 
         createdDoctorProfile = !existingDoctor;
-      } else if (role === 'patient') {
+      } else if (roleToStore === 'patient') {
         const existingPatient = await tx.patient.findUnique({
           where: { userId: user.id },
           select: { id: true },
