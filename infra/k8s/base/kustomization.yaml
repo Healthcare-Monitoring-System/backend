@@ -1,4 +1,5 @@
 resources:
+  - backend-migrate-job.yaml
   - backend-deployment.yaml
   - backend-ingress.yaml
   - backend-ingress-tls.yaml

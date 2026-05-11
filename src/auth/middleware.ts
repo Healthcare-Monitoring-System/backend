@@ -3,13 +3,17 @@
  * Handles session validation, role checking, and token refresh.
  */
 
-import { Request, Response, NextFunction } from 'express';
+import { CookieOptions, Request, Response, NextFunction } from 'express';
 import { SessionStore, SessionData } from './sessionStore';
 
 // user and sessionId are declared in src/middleware/auth.ts which is the active auth layer.
 // This file (OIDC/Keycloak flow) casts request assignments to avoid type conflicts.
 
 const SESSION_COOKIE_NAME = 'session_id';
+
+function cookieDomain(): string | undefined {
+  return process.env.COOKIE_DOMAIN || undefined;
+}
 
 /**
  * Create authentication middleware factory.
@@ -33,6 +37,8 @@ export function createAuthenticationMiddleware(sessionStore: SessionStore) {
           httpOnly: true,
           secure: process.env.NODE_ENV === 'production',
           sameSite: 'strict',
+          domain: cookieDomain(),
+          path: '/',
         });
         return res.status(401).json({
           success: false,
@@ -81,6 +87,8 @@ export function createRoleAuthorizationMiddleware(
           httpOnly: true,
           secure: process.env.NODE_ENV === 'production',
           sameSite: 'strict',
+          domain: cookieDomain(),
+          path: '/',
         });
         return res.status(401).json({
           success: false,
@@ -130,13 +138,16 @@ export function setSessionCookie(
   maxAge: number,
   secureCookie: boolean
 ): void {
-  res.cookie(SESSION_COOKIE_NAME, sessionId, {
+  const options: CookieOptions = {
     httpOnly: true,
     secure: secureCookie,
     sameSite: 'lax',
     maxAge: maxAge * 1000, // Convert to milliseconds
     path: '/',
-  });
+    domain: cookieDomain(),
+  };
+
+  res.cookie(SESSION_COOKIE_NAME, sessionId, options);
 }
 
 /**
@@ -148,6 +159,7 @@ export function clearSessionCookie(res: Response): void {
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'strict',
     path: '/',
+    domain: cookieDomain(),
   });
 }
 

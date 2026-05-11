@@ -73,12 +73,29 @@ async function fetchPatients(where?: object) {
 }
 
 // ── GET /patients ────────────────────────────────────────────────────────────
-// Optional query param: ?doctorId=<bigint>  → only patients on that doctor's care team
+// Query params:
+//   ?doctorId=<bigint>  → only patients on that doctor's care team (by doctor.doctor_id)
+//   ?userId=<bigint>    → resolve the doctor row from users.id, then filter by care team
 router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { doctorId } = req.query as { doctorId?: string };
-    const where = doctorId
-      ? { careTeam: { some: { doctorId: BigInt(doctorId) } } }
+    const { doctorId, userId } = req.query as { doctorId?: string; userId?: string };
+
+    let resolvedDoctorId: bigint | undefined;
+
+    if (doctorId) {
+      resolvedDoctorId = BigInt(doctorId);
+    } else if (userId) {
+      // Resolve doctor.doctor_id from the users.id — works even when domainId is not yet
+      // available on the frontend (e.g. first login after manual DB approval).
+      const doctor = await prisma.doctor.findUnique({
+        where: { userId: BigInt(userId) },
+        select: { doctorId: true },
+      });
+      resolvedDoctorId = doctor?.doctorId;
+    }
+
+    const where = resolvedDoctorId
+      ? { careTeam: { some: { doctorId: resolvedDoctorId } } }
       : undefined;
     const patients = await fetchPatients(where);
     res.json(patients.map(formatPatient));

@@ -97,7 +97,7 @@ kubectl describe pod -n d2 -l app=backend-api | grep -A 5 "Conditions:"
 # View current image
 kubectl get deployment backend-api -n d2 -o jsonpath='{.spec.template.spec.containers[0].image}'
 
-# Expected: ghcr.io/healthcare-monitoring-system/backend:latest
+# Expected: ghcr.io/healthcare-monitoring-system/backend:sha-6303bb98f97269c31053a22bccec775ec25ece1d
 ```
 
 #### 7. Test Pod Network Connectivity
@@ -604,6 +604,66 @@ The `pg` library handles connection pooling automatically via `Pool`:
 - Verify email in Keycloak matches email in doctors table exactly
 - Check email_verified flag in Keycloak
 - Ensure no typos or case mismatches
+
+## Keycloak Identity Sync Validation
+
+The deployable migration for `users.keycloak_sub` lives in `postgres/deploy-migrations/010_keycloak_identity_sync.sql` and is applied by the backend migration Job during deployment.
+
+```sql
+-- Columns and uniqueness constraints expected by the login sync.
+SELECT column_name, is_nullable, data_type
+FROM information_schema.columns
+WHERE table_name = 'users'
+  AND column_name IN ('email', 'first_name', 'last_name', 'keycloak_sub')
+ORDER BY column_name;
+
+SELECT conname
+FROM pg_constraint
+WHERE conrelid = 'users'::regclass
+  AND conname IN ('users_email_key', 'users_keycloak_sub_key');
+
+-- Any placeholder rows should be reviewed and corrected from Keycloak/admin data.
+SELECT id, email, first_name, last_name, role, keycloak_sub
+FROM users
+WHERE email LIKE 'local-user-%@placeholder.invalid'
+   OR first_name = 'Unknown'
+   OR last_name = 'User';
+
+-- Role profile rows should exist only where required by the app role.
+SELECT u.id, u.email, u.role, u.keycloak_sub, d.doctor_id, p.id AS patient_id
+FROM users u
+LEFT JOIN doctor d ON d.user_id = u.id
+LEFT JOIN patients p ON p.user_id = u.id
+WHERE u.role IN ('doctor', 'patient', 'admin')
+ORDER BY u.id;
+```
+
+## GitOps Schema Migrations
+
+Backend is the source of truth for MediPulse core app schema and auth logic. Put production schema migrations in `postgres/deploy-migrations/` as incremental, non-destructive SQL files. Do not put demo/test seed data in this directory.
+
+Deployment runs `scripts/run-migrations.sh` through the Kubernetes Job `infra/k8s/base/backend-migrate-job.yaml`. The Job is an Argo CD `PreSync` hook, uses `d2-secrets.BACKEND_DATABASE_URL`, applies SQL files in sorted order, and records completed files in `schema_migrations` using `filename`, `checksum`, and `applied_at`. If a migration fails, the Job fails visibly and the sync does not silently continue.
+
+Manual verification:
+
+```bash
+kubectl exec -n d2 d2-postgres-0 -- psql -U d2 -d d2_vitals -c "\d users"
+kubectl exec -n d2 d2-postgres-0 -- psql -U d2 -d d2_vitals -c "select * from schema_migrations order by applied_at desc;"
+```
+
+Manual local migration run:
+
+```bash
+DATABASE_URL="postgresql://..." scripts/run-migrations.sh
+```
+
+Demo seed data is manual only. Use the safe idempotent D2 seed explicitly when needed:
+
+```bash
+DATABASE_URL="postgresql://..." scripts/run-demo-seed.sh
+```
+
+Never add destructive demo seeds to the backend deployment pipeline. Real Keycloak-synced users must not be deleted or overwritten by seed scripts.
 
 ### "Invalid or expired state"
 - State expires after 1 hour
