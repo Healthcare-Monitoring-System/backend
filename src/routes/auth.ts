@@ -270,6 +270,12 @@ export function createAuthRouter(
             console.log(`[Auth] Created patient profile: ${syncResult.user.email}`);
         }
 
+        // Use the DB role as the effective role for this session.
+        // The Keycloak JWT may still say 'unapproved' even after admin has promoted the user
+        // in the DB (Keycloak role sync can lag). Using the DB role ensures the user gets
+        // the correct session immediately after approval.
+        const effectiveRole = syncResult.user.role as 'doctor' | 'patient' | 'admin' | 'h_admin' | 'unapproved';
+
         const authSubjectId = syncResult.authSubject?.id === undefined ? undefined : Number(syncResult.authSubject.id);
         const resolvedUser = await resolveAppUserBySessionClaims({
             sub: claims.sub,
@@ -278,12 +284,12 @@ export function createAuthRouter(
             first_name: claims.first_name,
             last_name: claims.last_name,
             name: claims.name,
-            role: appRole,
+            role: effectiveRole,
         });
         const sessionId = randomBytes(32).toString('hex');
         const sessionData = {
             sub: claims.sub,
-            role: appRole,
+            role: effectiveRole,
             roles: claims.roles,
             app_user_id: resolvedUser.id ? Number(resolvedUser.id) : undefined,
             preferred_username: claims.preferred_username,
@@ -308,7 +314,7 @@ export function createAuthRouter(
             path: '/',
             domain: cookieDomain,
         });
-        res.cookie('auth-role', appRole, {
+        res.cookie('auth-role', effectiveRole, {
             httpOnly: false,
             secure: authConfig.secureCookie,
             sameSite: 'lax',
@@ -317,7 +323,7 @@ export function createAuthRouter(
             domain: cookieDomain,
         });
 
-        console.log(`[Auth] Session created for ${appRole}: ${sessionId.slice(0, 8)}...`);
+        console.log(`[Auth] Session created for ${effectiveRole}: ${sessionId.slice(0, 8)}...`);
 
         return {
             sessionId,
@@ -325,7 +331,7 @@ export function createAuthRouter(
             user: {
                 id: resolvedUser.id,
                 sub: claims.sub,
-                role: appRole,
+                role: effectiveRole,
                 roles: claims.roles,
                 preferred_username: claims.preferred_username,
                 name: claims.name,
@@ -389,6 +395,13 @@ export function createAuthRouter(
 
             const flow = await completeCallback(code, state, res);
             const roleHome = ROLE_HOME[flow.user.role] ?? '/login';
+
+            // Unapproved users must never follow returnTo — they have no dashboard access yet.
+            // Always send them to the unapproved holding page to avoid infinite redirect loops.
+            if (flow.user.role === 'unapproved') {
+                console.log(`[Auth] GET /callback: Redirecting unapproved user to holding page`);
+                return res.redirect(`${getFrontendUrl()}${ROLE_HOME['unapproved']}`);
+            }
 
             if (flow.returnTo && isLocalFrontendOrigin(new URL(flow.returnTo).origin)) {
                 const exchangeCode = randomBytes(32).toString('hex');
