@@ -18,6 +18,7 @@ function formatDevice(d: DeviceWithAssignment) {
     batteryLevel:     d.batteryLevel      ?? null,
     deviceType:       d.deviceType,
     connectionStatus: d.connectionStatus,
+    organizationId:   d.organizationId?.toString() ?? null,
     registeredAt:     d.registeredAt.toISOString(),
     updatedAt:        d.updatedAt.toISOString(),
     // Backward-compat
@@ -54,9 +55,13 @@ const PatchDeviceSchema = z.object({
 });
 
 // ── GET /devices ──────────────────────────────────────────────────────────────
-router.get('/', async (_req: Request, res: Response, next: NextFunction) => {
+router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const devices = await fetchDevices();
+    const { organizationId } = req.query;
+    const where = organizationId
+      ? { organizationId: BigInt(organizationId as string) }
+      : undefined;
+    const devices = await fetchDevices(where);
     res.json(devices.map(formatDevice));
   } catch (err) {
     next(err);
@@ -116,10 +121,11 @@ router.patch('/:id', async (req: Request, res: Response, next: NextFunction) => 
 });
 
 const RegisterDeviceSchema = z.object({
-  deviceId:   z.string().optional(), // auto-generated if not supplied
-  deviceType: z.string().optional().default('multi_sensor'),
-  patientId:  z.string().optional(),
-  label:      z.string().optional(),
+  deviceId:       z.string().optional(), // auto-generated if not supplied
+  deviceType:     z.string().optional().default('multi_sensor'),
+  patientId:      z.string().optional(),
+  label:          z.string().optional(),
+  organizationId: z.string().optional(),
 });
 
 // ── GET /devices/types ───────────────────────────────────────────────────
@@ -131,7 +137,7 @@ router.get('/types', (_req: Request, res: Response) => {
 // ── POST /devices ─────────────────────────────────────────────────────────────
 router.post('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { deviceId, deviceType, patientId, label } = RegisterDeviceSchema.parse(req.body);
+    const { deviceId, deviceType, patientId, label, organizationId } = RegisterDeviceSchema.parse(req.body);
     const newDeviceId = deviceId?.trim() || `DEV-${randomUUID().slice(0, 8).toUpperCase()}`;
 
     await prisma.device.create({
@@ -140,6 +146,7 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
         label:    label ?? null,
         deviceType: deviceType as DeviceTypeEnum,
         connectionStatus: 'disconnected',
+        ...(organizationId && { organizationId: BigInt(organizationId) }),
         ...(patientId && {
           patientAssignments: {
             create: { patientId: BigInt(patientId), validFrom: new Date() },

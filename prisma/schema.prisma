@@ -17,6 +17,7 @@ model Organization {
   users      User[]
   doctors    Doctor[]
   patients   Patient[]
+  devices    Device[]
   assignReqs AssignReq[]
 
   @@map("organizations")
@@ -96,10 +97,13 @@ model Device {
   batteryLevel     Int?                 @map("battery_level") @db.SmallInt
   deviceType       DeviceTypeEnum       @default(multi_sensor) @map("device_type")
   connectionStatus ConnectionStatusEnum @default(disconnected) @map("connection_status")
+  organizationId   BigInt?              @map("organization_id")
 
+  organization       Organization?            @relation(fields: [organizationId], references: [id])
   patientAssignments PatientDeviceAssignment[]
   alerts             Alert[]
 
+  @@index([organizationId], map: "ix_devices_org")
   @@map("devices")
 }
 

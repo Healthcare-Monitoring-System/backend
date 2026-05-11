@@ -31,9 +31,16 @@ export interface AdminDashboardMetrics {
 /**
  * GET /api/v1/admin/dashboard/metrics
  * Returns aggregated metrics for the admin dashboard.
+ * Optional ?organizationId=X scopes all counts to that organization (used by h_admin).
  */
 router.get('/metrics', async (req: Request, res: Response, next: NextFunction) => {
   try {
+    const orgId = req.query.organizationId
+      ? BigInt(req.query.organizationId as string)
+      : null;
+
+    const orgFilter = orgId ? { organizationId: orgId } : {};
+
     const now = new Date();
     const sevenDaysAgo = new Date(now);
     sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
@@ -60,18 +67,23 @@ router.get('/metrics', async (req: Request, res: Response, next: NextFunction) =
       recentPatientsData,
       alertsByDay,
     ] = await Promise.all([
-      prisma.user.count(),
-      prisma.doctor.count(),
-      prisma.patient.count(),
-      prisma.device.count(),
-      prisma.alert.count({
-        where: {
-          acknowledged: false,
-        },
-      }),
+      prisma.user.count({ where: orgId ? { organizationId: orgId } : {} }),
+      prisma.doctor.count({ where: orgFilter }),
+      prisma.patient.count({ where: orgFilter }),
+      prisma.device.count({ where: orgFilter }),
+      // For org-scoped h_admin: count alerts for patients in their org
+      orgId
+        ? prisma.alert.count({
+            where: {
+              acknowledged: false,
+              patient: { organizationId: orgId },
+            },
+          })
+        : prisma.alert.count({ where: { acknowledged: false } }),
       prisma.patient.findMany({
         take: 5,
         orderBy: { createdAt: 'desc' },
+        where: orgFilter,
         include: {
           user: {
             select: {
@@ -85,13 +97,10 @@ router.get('/metrics', async (req: Request, res: Response, next: NextFunction) =
       // Get all alerts from the last 7 days, then group by date
       prisma.alert.findMany({
         where: {
-          ts: {
-            gte: sevenDaysAgo,
-          },
+          ts: { gte: sevenDaysAgo },
+          ...(orgId ? { patient: { organizationId: orgId } } : {}),
         },
-        select: {
-          ts: true,
-        },
+        select: { ts: true },
       }),
     ]);
 
