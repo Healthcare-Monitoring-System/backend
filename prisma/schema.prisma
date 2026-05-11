@@ -297,3 +297,23 @@ enum AuditActionCategory {
 
   @@map("audit_action_category")
 }
+
+model AuthSubject {
+  id          BigInt   @id @default(autoincrement())
+  sub         String   @unique
+  firstSeenAt DateTime @default(now()) @map("first_seen_at") @db.Timestamptz(6)
+  lastSeenAt  DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("auth_subjects")
+}
+
+model CriticalThreshold {
+  id    BigInt  @id @default(autoincrement())
+  vital String
+  min   Float?  @db.Real
+  max   Float?  @db.Real
+
+  @@map("critical_thresholds")
+}
