@@ -79,22 +79,37 @@ try {
 app.use(
   "/auth",
   createProxyMiddleware({
-    target:
-      process.env.PRIVATE_KEYCLOAK_URL || "http://<PRIVATE_KEYCLOAK_IP>:8080",
+    // 1. Point to your internal Keycloak (IP or internal DNS)
+    target: process.env.KEYCLOAK_URL, 
     changeOrigin: true,
+    
+    // 2. PATH REWRITE LOGIC
+    // If your internal Keycloak is v17+ (Quarkus), it likely expects paths to start with /realms
+    // We strip "/auth" so that "api.medipulse.life/auth/realms/..." becomes "keycloak:8080/realms/..."
     pathRewrite: {
-      "^/auth": "",
+      "^/auth": "", 
     },
+    
+    // 3. SECURE HEADERS (v3 syntax)
     on: {
       proxyReq: (proxyReq: ClientRequest, req: Request) => {
-        // Dynamically set headers based on the incoming request
-        if (req.ip) proxyReq.setHeader("X-Forwarded-For", req.ip);
+        // Pass the original client's IP
+        const xForwardedFor = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+        if (xForwardedFor) proxyReq.setHeader("X-Forwarded-For", xForwardedFor as string);
+        
+        // Tell Keycloak the request was originally HTTPS
         proxyReq.setHeader("X-Forwarded-Proto", "https");
+        
+        // CRITICAL: Tell Keycloak the PUBLIC domain name
+        // Keycloak uses this to generate the "Issuer" URL in the Discovery Document
         proxyReq.setHeader(
           "X-Forwarded-Host",
-          process.env.PUBLIC_GATEWAY_HOST || "api.medipulse.life",
+          process.env.PUBLIC_GATEWAY_HOST || "api.medipulse.life"
         );
       },
+      error: (err, req, res) => {
+        console.error("[Proxy Error]:", err);
+      }
     },
   }),
 );
