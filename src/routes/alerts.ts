@@ -59,8 +59,9 @@ function fetchAlerts(where?: object) {
 // Query params: ?patientId=&acknowledged=false|true|all
 router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { patientId, acknowledged } = req.query as {
+    const { patientId, doctorId, acknowledged } = req.query as {
       patientId?: string;
+      doctorId?: string;
       acknowledged?: string;
     };
 
@@ -68,6 +69,11 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
 
     if (patientId) {
       where['patientId'] = BigInt(patientId);
+    } else if (doctorId) {
+      // Scope alerts to only patients assigned to this doctor via care_team
+      where['patient'] = {
+        careTeam: { some: { doctorId: BigInt(doctorId) } },
+      };
     }
 
     // Default: only unacknowledged unless explicitly asked for all
