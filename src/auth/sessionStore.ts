@@ -29,7 +29,7 @@ export interface PKCEData {
 export interface AuthExchangeUser {
   id: string;
   email: string;
-  role: 'admin' | 'doctor' | 'patient' | 'h_admin';
+  role: 'admin' | 'doctor' | 'patient' | 'h_admin' | 'unapproved';
   firstName?: string;
   lastName?: string;
 }
