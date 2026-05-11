@@ -4,8 +4,16 @@
 ALTER TABLE public.devices
   ADD COLUMN IF NOT EXISTS organization_id bigint NULL;
 
-ALTER TABLE public.devices
-  ADD CONSTRAINT IF NOT EXISTS devices_organization_id_fkey
-  FOREIGN KEY (organization_id) REFERENCES public.organizations(id) ON DELETE SET NULL;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'devices_organization_id_fkey'
+  ) THEN
+    ALTER TABLE public.devices
+      ADD CONSTRAINT devices_organization_id_fkey
+      FOREIGN KEY (organization_id) REFERENCES public.organizations(id) ON DELETE SET NULL;
+  END IF;
+END
+$$;
 
 CREATE INDEX IF NOT EXISTS ix_devices_org ON public.devices USING btree (organization_id);
