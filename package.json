@@ -4,9 +4,9 @@
   "description": "Healthcare system backend with OIDC/Keycloak authentication",
   "main": "dist/index.js",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
-    "build": "tsc",
-    "start": "node dist/index.js",
+    "dev": "node init && tsx watch src/index.ts",
+    "build": "node init && tsc",
+    "start": "node init && node dist/index.js",
     "lint": "eslint src --ext .ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
@@ -29,6 +29,7 @@
     "http-proxy-middleware": "^3.0.0",
     "jsonwebtoken": "^9.0.3",
     "jwks-rsa": "^3.1.0",
+    "node-fetch": "^3.3.2",
     "pg": "^8.13.1",
     "socket.io": "^4.7.5",
     "zod": "^3.23.8"
