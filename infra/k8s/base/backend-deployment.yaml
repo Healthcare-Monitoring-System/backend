@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: backend
-          image: ghcr.io/healthcare-monitoring-system/backend:sha-4309b3ae4075dacb825f3afb6876e999c054f2fa
+          image: ghcr.io/healthcare-monitoring-system/backend:sha-b6792e6b3328f98159214ca04d85a9ff7d67859b
           imagePullPolicy: Always
           ports:
             - containerPort: 8000
