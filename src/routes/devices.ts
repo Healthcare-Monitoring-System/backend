@@ -161,14 +161,32 @@ router.post('/:id/assign', async (req: Request, res: Response, next: NextFunctio
     const patientId = BigInt(z.string().parse(req.body.patientId));
     const deviceId  = req.params.id;
 
-    // Close any existing open assignment
-    await prisma.patientDeviceAssignment.updateMany({
-      where: { deviceId, validTo: null },
-      data:  { validTo: new Date() },
-    });
+    await prisma.$transaction(async (tx) => {
+      const now = new Date();
 
-    await prisma.patientDeviceAssignment.create({
-      data: { deviceId, patientId, validFrom: new Date() },
+      // Close any open assignment that belongs to a *different* patient
+      await tx.patientDeviceAssignment.updateMany({
+        where: { deviceId, validTo: null, NOT: { patientId } },
+        data:  { validTo: now },
+      });
+
+      // The DB has a unique constraint on (patient_id, device_id), so if this
+      // patient was ever assigned this device before (even with validTo set),
+      // we must reactivate that row rather than inserting a duplicate.
+      const existing = await tx.patientDeviceAssignment.findFirst({
+        where: { deviceId, patientId },
+      });
+
+      if (existing) {
+        await tx.patientDeviceAssignment.update({
+          where: { id: existing.id },
+          data:  { validFrom: now, validTo: null },
+        });
+      } else {
+        await tx.patientDeviceAssignment.create({
+          data: { deviceId, patientId, validFrom: now },
+        });
+      }
     });
 
     const devices = await fetchDevices({ deviceId });
