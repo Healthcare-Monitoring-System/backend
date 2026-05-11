@@ -184,6 +184,7 @@ export function createAdminRouter(authService: AuthService): Router {
         const u = await tx.user.create({
           data: {
             email: body.email.toLowerCase(),
+            keycloakSub: sub,
             firstName: body.firstName,
             lastName: body.lastName,
             role: body.role,
@@ -240,6 +241,143 @@ export function createAdminRouter(authService: AuthService): Router {
       success: true,
       message: 'Admin routes are healthy',
     });
+  });
+
+  // ── Pending-user approval workflow ─────────────────────────────────────────
+
+  /**
+   * GET /api/v1/admin/users/pending
+   * Return all users whose role is 'unapproved', waiting for admin review.
+   */
+  router.get('/users/pending', async (_req: Request, res: Response, next: NextFunction) => {
+    try {
+      const users = await prisma.user.findMany({
+        where: { role: 'unapproved' },
+        orderBy: { createdAt: 'asc' },
+        select: {
+          id: true, firstName: true, lastName: true, email: true,
+          keycloakSub: true, createdAt: true,
+        },
+      });
+
+      res.json(users.map((u) => ({
+        id:          u.id.toString(),
+        firstName:   u.firstName,
+        lastName:    u.lastName,
+        name:        `${u.firstName} ${u.lastName}`,
+        email:       u.email,
+        keycloakSub: u.keycloakSub,
+        createdAt:   u.createdAt.toISOString(),
+      })));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  const ApproveUserSchema = z.object({
+    role:           z.enum(['doctor', 'patient', 'admin', 'h_admin']),
+    organizationId: z.string().min(1, 'Organization is required'),
+  });
+
+  /**
+   * POST /api/v1/admin/users/:userId/approve
+   * Approve an unapproved user: assign role + organization, update Keycloak role,
+   * and create the doctor/patient profile row if needed.
+   */
+  router.post('/users/:userId/approve', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const userId = BigInt(req.params.userId);
+      const body = ApproveUserSchema.parse(req.body);
+
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, role: true, keycloakSub: true, email: true },
+      });
+
+      if (!user) {
+        const err: AppError = new Error('User not found');
+        err.statusCode = 404;
+        throw err;
+      }
+
+      if (user.role !== 'unapproved') {
+        const err: AppError = new Error('User is already approved');
+        err.statusCode = 409;
+        throw err;
+      }
+
+      const orgId = BigInt(body.organizationId);
+
+      // Update DB: role + organization
+      const updated = await prisma.$transaction(async (tx) => {
+        const u = await tx.user.update({
+          where: { id: userId },
+          data: { role: body.role, organizationId: orgId },
+        });
+
+        if (body.role === 'doctor') {
+          await tx.doctor.upsert({
+            where: { userId },
+            create: { userId, organizationId: orgId },
+            update: { organizationId: orgId },
+          });
+        } else if (body.role === 'patient') {
+          await tx.patient.upsert({
+            where: { userId },
+            create: { userId, organizationId: orgId },
+            update: { organizationId: orgId },
+          });
+        }
+
+        return u;
+      });
+
+      // Update Keycloak role if sub is available
+      if (user.keycloakSub) {
+        try {
+          await authService.setKeycloakUserRolesBySub(user.keycloakSub, [body.role]);
+        } catch (kcErr) {
+          // Log but don't fail the approval — admin can fix Keycloak separately
+          console.error(`[Admin] Keycloak role update failed for sub ${user.keycloakSub}:`, kcErr);
+        }
+      }
+
+      res.json({
+        success: true,
+        message: `User approved as ${body.role}`,
+        userId: updated.id.toString(),
+        role: updated.role,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  /**
+   * DELETE /api/v1/admin/users/:userId
+   * Reject an unapproved user: permanently delete from the database.
+   */
+  router.delete('/users/:userId', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const userId = BigInt(req.params.userId);
+
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, role: true, email: true },
+      });
+
+      if (!user) {
+        const err: AppError = new Error('User not found');
+        err.statusCode = 404;
+        throw err;
+      }
+
+      await prisma.user.delete({ where: { id: userId } });
+
+      res.json({ success: true, message: `User ${user.email} deleted` });
+    } catch (err) {
+      next(err);
+    }
   });
 
   return router;

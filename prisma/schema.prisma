@@ -25,6 +25,7 @@ model Organization {
 model User {
   id             BigInt      @id @default(autoincrement())
   email          String      @unique
+  keycloakSub    String?     @unique @map("keycloak_sub")
   firstName      String      @map("first_name")
   lastName       String      @map("last_name")
   role           UserRole
@@ -236,7 +237,7 @@ enum UserRole {
   patient
   admin
   h_admin
-
+  unapproved
   @@map("user_role")
 }
 
@@ -295,4 +296,24 @@ enum AuditActionCategory {
   other
 
   @@map("audit_action_category")
+}
+
+model AuthSubject {
+  id          BigInt   @id @default(autoincrement())
+  sub         String   @unique
+  firstSeenAt DateTime @default(now()) @map("first_seen_at") @db.Timestamptz(6)
+  lastSeenAt  DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("auth_subjects")
+}
+
+model CriticalThreshold {
+  id    BigInt  @id @default(autoincrement())
+  vital String
+  min   Float?  @db.Real
+  max   Float?  @db.Real
+
+  @@map("critical_thresholds")
 }
