@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: backend
-          image: ghcr.io/healthcare-monitoring-system/backend:latest
+          image: ghcr.io/healthcare-monitoring-system/backend:sha-eb618ec3edf5cd26ca784d302e48f743ec1ea4d0
           imagePullPolicy: Always
           ports:
             - containerPort: 8000
@@ -53,6 +53,29 @@ spec:
               value: "https://medipulse.life"
             - name: FRONTEND_URL
               value: "https://medipulse.life"
+            - name: ALLOWED_FRONTEND_ORIGINS
+              value: "http://localhost:3000,https://medipulse.life"
+            - name: KEYCLOAK_URL
+              value: "https://keycloak.medipulse.life"
+            - name: KEYCLOAK_REALM
+              value: "HealthCare"
+            - name: KEYCLOAK_CLIENT_ID
+              value: "medicare"
+            - name: KEYCLOAK_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: d2-secrets
+                  key: KEYCLOAK_CLIENT_SECRET
+            - name: KEYCLOAK_REDIRECT_URI
+              value: "https://api.medipulse.life/api/auth/callback"
+            - name: SESSION_MAX_AGE
+              value: "86400"
+            - name: SECURE_COOKIE
+              value: "true"
+            - name: COOKIE_DOMAIN
+              value: ".medipulse.life"
+            - name: NODE_ENV
+              value: "production"
           readinessProbe:
             httpGet:
               path: /api/v1/

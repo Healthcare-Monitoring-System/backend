@@ -19,13 +19,15 @@ WORKDIR /app
 ENV NODE_ENV=production
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates openssl \
+    && apt-get install -y --no-install-recommends ca-certificates openssl postgresql-client \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy production files
 COPY --from=builder /app/package.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/postgres/deploy-migrations ./postgres/deploy-migrations
+COPY --from=builder /app/scripts ./scripts
 
 EXPOSE 8000
 CMD ["node", "dist/index.js"]

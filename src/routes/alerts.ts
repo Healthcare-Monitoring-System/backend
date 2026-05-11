@@ -56,11 +56,13 @@ function fetchAlerts(where?: object) {
 }
 
 // ── GET /alerts ───────────────────────────────────────────────────────────────
-// Query params: ?patientId=&acknowledged=false|true|all
+// Query params: ?patientId=&doctorId=&userId=&acknowledged=false|true|all
 router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { patientId, acknowledged } = req.query as {
+    const { patientId, doctorId, userId, acknowledged } = req.query as {
       patientId?: string;
+      doctorId?: string;
+      userId?: string;
       acknowledged?: string;
     };
 
@@ -68,6 +70,22 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
 
     if (patientId) {
       where['patientId'] = BigInt(patientId);
+    } else if (doctorId) {
+      // Scope alerts to only patients assigned to this doctor via care_team
+      where['patient'] = {
+        careTeam: { some: { doctorId: BigInt(doctorId) } },
+      };
+    } else if (userId) {
+      // Resolve doctor.doctor_id from users.id, then scope alerts the same way
+      const doctor = await prisma.doctor.findUnique({
+        where: { userId: BigInt(userId) },
+        select: { doctorId: true },
+      });
+      if (doctor?.doctorId) {
+        where['patient'] = {
+          careTeam: { some: { doctorId: doctor.doctorId } },
+        };
+      }
     }
 
     // Default: only unacknowledged unless explicitly asked for all
