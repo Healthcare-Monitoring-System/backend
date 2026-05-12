@@ -52,26 +52,35 @@ function rowToVitalPoint(row: Record<string, unknown>, deviceId: string): VitalP
  * Returns null if InfluxDB has no data for this device.
  */
 export async function queryLatestVital(deviceId: string): Promise<VitalPoint | null> {
-  const flux = `
+  // Try a short 30-second window first for minimal latency.
+  // Fall back to 5 minutes if nothing is found (device may publish less frequently).
+  const safeId = deviceId.replace(/"/g, '');
+
+  const buildFlux = (window: string) => `
     from(bucket: "${INFLUX_BUCKET}")
-      |> range(start: -1h)
-      |> filter(fn: (r) => r._measurement == "${MEASUREMENT}" and r.device_id == "${deviceId.replace(/"/g, '')}")
+      |> range(start: ${window})
+      |> filter(fn: (r) => r._measurement == "${MEASUREMENT}" and r.device_id == "${safeId}")
       |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
-      |> sort(columns: ["_time"], desc: true)
-      |> limit(n: 1)
+      |> tail(n: 1)
   `;
 
-  return new Promise((resolve, reject) => {
-    const rows: VitalPoint[] = [];
-    getQueryApi().queryRows(flux, {
-      next(row, tableMeta) {
-        const obj = tableMeta.toObject(row) as Record<string, unknown>;
-        rows.push(rowToVitalPoint(obj, deviceId));
-      },
-      error(err) { reject(err); },
-      complete() { resolve(rows[0] ?? null); },
+  // Helper that runs a Flux query and resolves with the first (only) row or null
+  const runQuery = (flux: string): Promise<VitalPoint | null> =>
+    new Promise((resolve, reject) => {
+      const rows: VitalPoint[] = [];
+      getQueryApi().queryRows(flux, {
+        next(row, tableMeta) {
+          rows.push(rowToVitalPoint(tableMeta.toObject(row) as Record<string, unknown>, deviceId));
+        },
+        error(err) { reject(err); },
+        complete() { resolve(rows[0] ?? null); },
+      });
     });
-  });
+
+  const fast = await runQuery(buildFlux('-30s'));
+  if (fast) return fast;
+  // Nothing in the last 30 s — widen to 5 min (covers slow-publishing devices)
+  return runQuery(buildFlux('-5m'));
 }
 
 /**

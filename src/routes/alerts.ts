@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/prisma';
 import { AppError } from '../middleware/errorHandler';
+import { getIO } from '../lib/socket';
 
 const router = Router();
 
@@ -118,6 +119,14 @@ router.patch('/:id/acknowledge', async (req: Request, res: Response, next: NextF
         },
       },
     });
+
+    // Broadcast to the patient's room so all subscribers (patient + assigned doctor)
+    // update their local alert store in real-time
+    if (alert.patientId) {
+      try {
+        getIO().to(`patient:${alert.patientId.toString()}`).emit('alert-acknowledged', { id: alert.id.toString() });
+      } catch { /* socket not yet initialised in test env */ }
+    }
 
     res.json(formatAlert(alert));
   } catch (err) {
