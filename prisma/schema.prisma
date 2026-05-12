@@ -72,6 +72,7 @@ model Patient {
   dischargedAt   DateTime?    @map("discharged_at") @db.Timestamptz(6)
   riskScore      Float?       @map("risk_score") @db.Real
   overallStatus  VitalStatus? @map("overall_status")
+  isAssigned     Boolean      @default(false) @map("is_assigned")
   createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
