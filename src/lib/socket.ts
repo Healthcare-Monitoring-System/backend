@@ -91,6 +91,33 @@ export function initSocket(httpServer: HttpServer): SocketIOServer {
 
             _io!.to(`patient:${patientIdStr}`).emit('vital-update', payload);
 
+            // ── Emit latest risk predictions from model_predictions table ──────
+            try {
+              const preds = await prisma.modelPrediction.findMany({
+                where: {
+                  deviceId,
+                  modelName: { in: ['mlp_risk', 'lstm_risk'] },
+                },
+                orderBy: { ts: 'desc' },
+                take: 4, // 2 models × up to 2 rows each — first of each is newest
+              });
+              const currentPred = preds.find((p) => p.modelName === 'mlp_risk');
+              const futurePred  = preds.find((p) => p.modelName === 'lstm_risk');
+              if (currentPred || futurePred) {
+                _io!.to(`patient:${patientIdStr}`).emit('risk-update', {
+                  patientId:   patientIdStr,
+                  currentRisk: currentPred
+                    ? { riskLevel: currentPred.riskLevel, riskScore: currentPred.riskScore, ts: currentPred.ts.toISOString() }
+                    : null,
+                  futureRisk: futurePred
+                    ? { riskLevel: futurePred.riskLevel, riskScore: futurePred.riskScore, ts: futurePred.ts.toISOString() }
+                    : null,
+                });
+              }
+            } catch {
+              // Non-fatal: prediction query failure must not crash the vital poll
+            }
+
             // Emit critical alert if overallStatus is critical (debounced)
             if (vital.overallStatus === 'critical') {
               const now = Date.now();
