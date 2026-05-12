@@ -48,6 +48,18 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Node.js setup and build check
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies and run typecheck
+        working-directory: ./
+        run: |
+          npm ci
+          npx prisma generate
+          npm run build
+
       - name: Build and push image
         uses: docker/build-push-action@v6
         with:
