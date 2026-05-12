@@ -4,7 +4,7 @@ import { prisma } from './prisma';
 import { queryLatestVital } from './influx';
 import { getAllowedFrontendOrigins } from '../auth/frontendOrigins';
 
-const POLL_INTERVAL_MS = 5_000;
+const POLL_INTERVAL_MS = 2_000;
 
 let _io: SocketIOServer | null = null;
 
