@@ -6,12 +6,16 @@ const router = Router();
 const THRESHOLDS_KEY = 'alert_thresholds';
 
 const DEFAULT_THRESHOLDS = {
-  hrCritical:   120,
-  hrWarning:    100,
-  spo2Critical: 90,   // trigger when BELOW this value
-  spo2Warning:  94,   // trigger when BELOW this value
-  tempCritical: 39.0,
-  tempWarning:  38.0,
+  hrCritical:     120,
+  hrWarning:      100,
+  hrLow:          40,    // lower critical (bradycardia)
+  hrLowWarning:   50,    // lower warning
+  spo2Critical:   90,    // trigger when BELOW this value
+  spo2Warning:    94,    // trigger when BELOW this value
+  tempCritical:   39.0,
+  tempWarning:    38.0,
+  tempLow:        35.0,  // lower critical (hypothermia)
+  tempLowWarning: 36.0,  // lower warning
 };
 
 // ── GET /api/v1/settings/thresholds ──────────────────────────────────────────
@@ -34,10 +38,14 @@ router.put('/thresholds', async (req: Request, res: Response, next: NextFunction
     const {
       hrCritical,
       hrWarning,
+      hrLow,
+      hrLowWarning,
       spo2Critical,
       spo2Warning,
       tempCritical,
       tempWarning,
+      tempLow,
+      tempLowWarning,
     } = req.body as Partial<typeof DEFAULT_THRESHOLDS>;
 
     const current = await prisma.systemSetting.findUnique({
@@ -47,12 +55,16 @@ router.put('/thresholds', async (req: Request, res: Response, next: NextFunction
     const existing = (current?.value ?? DEFAULT_THRESHOLDS) as typeof DEFAULT_THRESHOLDS;
 
     const updated = {
-      hrCritical:   hrCritical   !== undefined ? Number(hrCritical)   : existing.hrCritical,
-      hrWarning:    hrWarning    !== undefined ? Number(hrWarning)    : existing.hrWarning,
-      spo2Critical: spo2Critical !== undefined ? Number(spo2Critical) : existing.spo2Critical,
-      spo2Warning:  spo2Warning  !== undefined ? Number(spo2Warning)  : existing.spo2Warning,
-      tempCritical: tempCritical !== undefined ? Number(tempCritical) : existing.tempCritical,
-      tempWarning:  tempWarning  !== undefined ? Number(tempWarning)  : existing.tempWarning,
+      hrCritical:     hrCritical     !== undefined ? Number(hrCritical)     : existing.hrCritical,
+      hrWarning:      hrWarning      !== undefined ? Number(hrWarning)      : existing.hrWarning,
+      hrLow:          hrLow          !== undefined ? Number(hrLow)          : existing.hrLow,
+      hrLowWarning:   hrLowWarning   !== undefined ? Number(hrLowWarning)   : existing.hrLowWarning,
+      spo2Critical:   spo2Critical   !== undefined ? Number(spo2Critical)   : existing.spo2Critical,
+      spo2Warning:    spo2Warning    !== undefined ? Number(spo2Warning)    : existing.spo2Warning,
+      tempCritical:   tempCritical   !== undefined ? Number(tempCritical)   : existing.tempCritical,
+      tempWarning:    tempWarning    !== undefined ? Number(tempWarning)    : existing.tempWarning,
+      tempLow:        tempLow        !== undefined ? Number(tempLow)        : existing.tempLow,
+      tempLowWarning: tempLowWarning !== undefined ? Number(tempLowWarning) : existing.tempLowWarning,
     };
 
     await prisma.systemSetting.upsert({
