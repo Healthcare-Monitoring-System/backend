@@ -197,6 +197,7 @@ model ClinicianNote {
   patientId BigInt   @map("patient_id")
   doctorId  BigInt?  @map("doctor_id")
   note      String
+  isRead    Boolean  @default(false) @map("is_read")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
