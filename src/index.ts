@@ -40,6 +40,7 @@ import assignReqRouter from "./routes/assignReq";
 import clinicianNotesRouter from "./routes/clinicianNotes";
 import messagesRouter from "./routes/messages";
 import usersRouter from "./routes/users";
+import predictionsRouter from "./routes/predictions";
 
 const app = express();
 const port = process.env.PORT || 8000;
@@ -128,6 +129,7 @@ app.use("/api/v1/assign-req", assignReqRouter);
 app.use("/api/v1/users", usersRouter);
 app.use("/api/v1/admin", adminRouter);
 app.use("/api/v1/messages", messagesRouter);
+app.use("/api/v1/predictions", predictionsRouter);
 
 // Nested routes: /patients/:patientId/care-team and /patients/:patientId/notes
 app.use("/api/v1/patients/:patientId/care-team", careTeamRouter);
