@@ -144,10 +144,21 @@ export function initSocket(httpServer: HttpServer): SocketIOServer {
       socket.leave(`doctor:${doctorId}`);
     });
 
-    // Doctor acknowledges a real-time threshold alert — broadcast to patient room so patient banner also hides
+    // Doctor acknowledges a real-time threshold alert — broadcast to patient room so patient banner also hides.
+    // If the alertId is a numeric DB id (ML model alert), also mark acknowledged=true in PostgreSQL.
     socket.on('acknowledge:alert', ({ alertId, patientId }: { alertId: string; patientId: string }) => {
-      if (typeof alertId === 'string' && typeof patientId === 'string') {
-        _io!.to(`patient:${patientId}`).emit('alert-acknowledged', { id: alertId });
+      if (typeof alertId !== 'string' || typeof patientId !== 'string') return;
+
+      // Re-broadcast to patient room so both sides update in real-time
+      _io!.to(`patient:${patientId}`).emit('alert-acknowledged', { id: alertId });
+
+      // If this is a DB-backed alert (numeric ID from ML model), persist acknowledged=true
+      const numericId = Number(alertId);
+      if (Number.isInteger(numericId) && numericId > 0) {
+        prisma.alert.update({
+          where: { id: BigInt(numericId) },
+          data:  { acknowledged: true },
+        }).catch(() => { /* non-fatal — socket broadcast already succeeded */ });
       }
     });
 
