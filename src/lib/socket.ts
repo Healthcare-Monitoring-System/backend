@@ -4,7 +4,64 @@ import { prisma } from './prisma';
 import { queryLatestVital } from './influx';
 import { getAllowedFrontendOrigins } from '../auth/frontendOrigins';
 
-const POLL_INTERVAL_MS = 2_000;
+const POLL_INTERVAL_MS = 1_000;
+// How often to reload alert thresholds from the DB (5 minutes)
+const THRESHOLD_RELOAD_MS = 5 * 60 * 1_000;
+
+const THRESHOLDS_KEY = 'alert_thresholds';
+
+interface AlertThresholds {
+  hrCritical:   number;
+  hrWarning:    number;
+  spo2Critical: number;
+  spo2Warning:  number;
+  tempCritical: number;
+  tempWarning:  number;
+}
+
+const DEFAULT_THRESHOLDS: AlertThresholds = {
+  hrCritical:   120,
+  hrWarning:    100,
+  spo2Critical: 90,
+  spo2Warning:  94,
+  tempCritical: 39.0,
+  tempWarning:  38.0,
+};
+
+let cachedThresholds: AlertThresholds = { ...DEFAULT_THRESHOLDS };
+
+async function loadThresholds(): Promise<void> {
+  try {
+    const row = await prisma.systemSetting.findUnique({
+      where: { key: THRESHOLDS_KEY },
+    });
+    if (row?.value) {
+      cachedThresholds = { ...DEFAULT_THRESHOLDS, ...(row.value as object) };
+    }
+  } catch {
+    // Non-fatal — keep using the previously cached values
+  }
+}
+
+/** Compute the highest alert severity for the given vital values using admin thresholds. */
+function computeAlertSeverity(
+  pulse: number | null,
+  spo2: number | null,
+  temp: number | null,
+  t: AlertThresholds,
+): 'critical' | 'warning' | 'normal' {
+  const hrCrit  = pulse !== null && pulse  > t.hrCritical;
+  const spo2Crit = spo2 !== null && spo2   < t.spo2Critical;
+  const tempCrit = temp !== null && temp   > t.tempCritical;
+  if (hrCrit || spo2Crit || tempCrit) return 'critical';
+
+  const hrWarn   = pulse !== null && pulse  > t.hrWarning;
+  const spo2Warn = spo2  !== null && spo2   < t.spo2Warning;
+  const tempWarn = temp  !== null && temp   > t.tempWarning;
+  if (hrWarn || spo2Warn || tempWarn) return 'warning';
+
+  return 'normal';
+}
 
 let _io: SocketIOServer | null = null;
 
@@ -37,6 +94,15 @@ export function initSocket(httpServer: HttpServer): SocketIOServer {
 
     socket.on('unsubscribe:patient', (patientId: string) => {
       socket.leave(`patient:${patientId}`);
+    });
+
+    // Doctor subscribes to their own doctor room to receive alerts regardless of which page they're on
+    socket.on('subscribe:doctor', (doctorId: string) => {
+      socket.join(`doctor:${doctorId}`);
+    });
+
+    socket.on('unsubscribe:doctor', (doctorId: string) => {
+      socket.leave(`doctor:${doctorId}`);
     });
 
     socket.on('disconnect', () => {
@@ -118,8 +184,15 @@ export function initSocket(httpServer: HttpServer): SocketIOServer {
               // Non-fatal: prediction query failure must not crash the vital poll
             }
 
-            // Emit critical alert if overallStatus is critical (debounced)
-            if (vital.overallStatus === 'critical') {
+            // Emit critical alert if vitals breach admin-configured thresholds
+            // OR if the InfluxDB-computed overallStatus is already 'critical' (debounced)
+            const alertSeverity = computeAlertSeverity(
+              payload.pulse_rate,
+              payload.spo2,
+              payload.temperature,
+              cachedThresholds,
+            );
+            if (alertSeverity === 'critical' || vital.overallStatus === 'critical') {
               const now = Date.now();
               const lastEmit = lastAlertEmit[patientIdStr] ?? 0;
               if (now - lastEmit > ALERT_DEBOUNCE_MS) {
@@ -154,7 +227,23 @@ export function initSocket(httpServer: HttpServer): SocketIOServer {
                       triggeredAt:  alert.ts.toISOString(),
                       acknowledged: false,
                     };
+                    // Emit to the patient's room
                     _io!.to(`patient:${patientIdStr}`).emit('critical-alert', alertPayload);
+
+                    // Also emit to the assigned doctor's room so they receive it
+                    // even if they're not currently on the patient detail page
+                    try {
+                      const careEntry = await prisma.careTeam.findFirst({
+                        where: { patientId: BigInt(patientIdStr) },
+                        select: { doctorId: true },
+                      });
+                      if (careEntry) {
+                        _io!.to(`doctor:${careEntry.doctorId.toString()}`).emit('critical-alert', alertPayload);
+                      }
+                    } catch {
+                      // Non-fatal — patient room delivery already succeeded
+                    }
+
                     console.log(`[socket] critical alert emitted for patient ${patientIdStr}`);
                   }
                 } catch (alertErr) {
@@ -178,6 +267,10 @@ export function initSocket(httpServer: HttpServer): SocketIOServer {
 
   // Start polling after a short delay to let the server fully start
   setTimeout(poll, 2_000);
+
+  // Load alert thresholds from DB now, and reload periodically
+  loadThresholds();
+  setInterval(loadThresholds, THRESHOLD_RELOAD_MS);
 
   // Expose cleanup for graceful shutdown
   (_io as SocketIOServer & { stopPolling: () => void }).stopPolling = () => {

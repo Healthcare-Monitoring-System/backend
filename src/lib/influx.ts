@@ -77,8 +77,12 @@ export async function queryLatestVital(deviceId: string): Promise<VitalPoint | n
       });
     });
 
-  const fast = await runQuery(buildFlux('-30s'));
+  // Try a 10-second window first for minimal latency.
+  const fast = await runQuery(buildFlux('-10s'));
   if (fast) return fast;
+  // Widen to 30 s (covers devices with slight write delay)
+  const medium = await runQuery(buildFlux('-30s'));
+  if (medium) return medium;
   // Nothing in the last 30 s — widen to 5 min (covers slow-publishing devices)
   return runQuery(buildFlux('-5m'));
 }
