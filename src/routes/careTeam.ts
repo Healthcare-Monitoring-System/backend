@@ -53,20 +53,30 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
     const patientId = BigInt(req.params.patientId);
     const { doctorId, relationship } = AddMemberSchema.parse(req.body);
 
-    const entry = await prisma.careTeam.create({
-      data: {
-        patientId,
-        doctorId:     BigInt(doctorId),
-        relationship,
-      },
-      include: {
-        doctor: {
-          include: {
-            user: { select: { firstName: true, lastName: true } },
+    // Enforce 1-doctor-per-patient rule
+    const existing = await prisma.careTeam.findFirst({ where: { patientId } });
+    if (existing) {
+      const err: AppError = new Error('Patient already has an assigned doctor. Unassign them first.');
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const [entry] = await prisma.$transaction([
+      prisma.careTeam.create({
+        data: { patientId, doctorId: BigInt(doctorId), relationship },
+        include: {
+          doctor: {
+            include: {
+              user: { select: { firstName: true, lastName: true } },
+            },
           },
         },
-      },
-    });
+      }),
+      prisma.patient.update({
+        where: { id: patientId },
+        data:  { isAssigned: true },
+      }),
+    ]);
 
     res.status(201).json({
       id:           entry.id.toString(),
@@ -96,6 +106,15 @@ router.delete('/:doctorId', async (req: Request, res: Response, next: NextFuncti
     await prisma.careTeam.deleteMany({
       where: { patientId, doctorId },
     });
+
+    // If patient has no remaining care team entries, clear is_assigned flag
+    const remaining = await prisma.careTeam.count({ where: { patientId } });
+    if (remaining === 0) {
+      await prisma.patient.update({
+        where: { id: patientId },
+        data:  { isAssigned: false },
+      });
+    }
 
     res.json({ ok: true });
   } catch (err) {

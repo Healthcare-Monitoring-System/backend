@@ -38,6 +38,7 @@ function formatPatient(p: PatientWithRelations) {
               : 'Unknown',
       relationship: ct.relationship,
     })),
+    isAssigned: p.isAssigned,
   };
 }
 
