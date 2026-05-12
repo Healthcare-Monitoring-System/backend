@@ -9,6 +9,7 @@ const router = Router();
 
 function formatDevice(d: DeviceWithAssignment) {
   const activeAssignment = d.patientAssignments.find((a: { patientId: bigint | null; validFrom: Date; validTo: Date | null }) => !a.validTo);
+  const organizationId = activeAssignment?.patient?.organizationId ?? null;
   return {
     id:               d.deviceId,
     deviceId:         d.deviceId,
@@ -18,7 +19,7 @@ function formatDevice(d: DeviceWithAssignment) {
     batteryLevel:     d.batteryLevel      ?? null,
     deviceType:       d.deviceType,
     connectionStatus: d.connectionStatus,
-    organizationId:   d.organizationId?.toString() ?? null,
+    organizationId:   organizationId?.toString() ?? null,
     registeredAt:     d.registeredAt.toISOString(),
     updatedAt:        d.updatedAt.toISOString(),
     // Backward-compat
@@ -39,7 +40,12 @@ function fetchDevices(where?: object) {
     include: {
       patientAssignments: {
         where: { validTo: null },
-        select: { patientId: true, validFrom: true, validTo: true },
+        select: {
+          patientId: true,
+          validFrom: true,
+          validTo: true,
+          patient: { select: { organizationId: true } },
+        },
         orderBy: { validFrom: 'desc' },
         take: 1,
       },
@@ -59,7 +65,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { organizationId } = req.query;
     const where = organizationId
-      ? { organizationId: BigInt(organizationId as string) }
+      ? { patientAssignments: { some: { patient: { organizationId: BigInt(organizationId as string) }, validTo: null } } }
       : undefined;
     const devices = await fetchDevices(where);
     res.json(devices.map(formatDevice));
@@ -76,7 +82,12 @@ router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
       include: {
         patientAssignments: {
           orderBy: { validFrom: 'desc' },
-          select: { patientId: true, validFrom: true, validTo: true },
+          select: {
+            patientId: true,
+            validFrom: true,
+            validTo: true,
+            patient: { select: { organizationId: true } },
+          },
         },
       },
     });
@@ -108,7 +119,12 @@ router.patch('/:id', async (req: Request, res: Response, next: NextFunction) => 
       include: {
         patientAssignments: {
           where: { validTo: null },
-          select: { patientId: true, validFrom: true, validTo: true },
+          select: {
+            patientId: true,
+            validFrom: true,
+            validTo: true,
+            patient: { select: { organizationId: true } },
+          },
           take: 1,
         },
       },
@@ -137,7 +153,7 @@ router.get('/types', (_req: Request, res: Response) => {
 // ── POST /devices ─────────────────────────────────────────────────────────────
 router.post('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { deviceId, deviceType, patientId, label, organizationId } = RegisterDeviceSchema.parse(req.body);
+    const { deviceId, deviceType, patientId, label } = RegisterDeviceSchema.parse(req.body);
     const newDeviceId = deviceId?.trim() || `DEV-${randomUUID().slice(0, 8).toUpperCase()}`;
 
     await prisma.device.create({
@@ -146,7 +162,6 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
         label:    label ?? null,
         deviceType: deviceType as DeviceTypeEnum,
         connectionStatus: 'disconnected',
-        ...(organizationId && { organizationId: BigInt(organizationId) }),
         ...(patientId && {
           patientAssignments: {
             create: { patientId: BigInt(patientId), validFrom: new Date() },
