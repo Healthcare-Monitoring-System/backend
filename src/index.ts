@@ -38,6 +38,7 @@ import organizationsRouter from "./routes/organizations";
 import auditEventsRouter from "./routes/auditEvents";
 import assignReqRouter from "./routes/assignReq";
 import clinicianNotesRouter from "./routes/clinicianNotes";
+import messagesRouter from "./routes/messages";
 import usersRouter from "./routes/users";
 
 const app = express();
@@ -126,6 +127,7 @@ app.use("/api/v1/audit-events", auditEventsRouter);
 app.use("/api/v1/assign-req", assignReqRouter);
 app.use("/api/v1/users", usersRouter);
 app.use("/api/v1/admin", adminRouter);
+app.use("/api/v1/messages", messagesRouter);
 
 // Nested routes: /patients/:patientId/care-team and /patients/:patientId/notes
 app.use("/api/v1/patients/:patientId/care-team", careTeamRouter);

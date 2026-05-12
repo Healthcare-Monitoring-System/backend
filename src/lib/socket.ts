@@ -5,12 +5,20 @@ import { queryLatestVital } from './influx';
 import { getAllowedFrontendOrigins } from '../auth/frontendOrigins';
 
 const POLL_INTERVAL_MS = 5_000;
+
+let _io: SocketIOServer | null = null;
+
+/** Returns the Socket.IO server instance (available after initSocket is called). */
+export function getIO(): SocketIOServer {
+  if (!_io) throw new Error('[socket] Socket.IO server has not been initialized yet.');
+  return _io;
+}
 // Debounce critical alerts: don't re-emit for the same patient within 2 minutes
 const ALERT_DEBOUNCE_MS = 2 * 60 * 1_000;
 const lastAlertEmit: Record<string, number> = {};
 
 export function initSocket(httpServer: HttpServer): SocketIOServer {
-  const io = new SocketIOServer(httpServer, {
+  _io = new SocketIOServer(httpServer, {
     cors: {
       origin: getAllowedFrontendOrigins(),
       methods: ['GET', 'POST'],
@@ -19,7 +27,7 @@ export function initSocket(httpServer: HttpServer): SocketIOServer {
   });
 
   // ── Connection handling ──────────────────────────────────────────────────
-  io.on('connection', (socket: Socket) => {
+  _io.on('connection', (socket: Socket) => {
     console.log(`[socket] client connected: ${socket.id}`);
 
     // Client can subscribe to a specific patient's vitals
@@ -81,7 +89,7 @@ export function initSocket(httpServer: HttpServer): SocketIOServer {
               },
             };
 
-            io.to(`patient:${patientIdStr}`).emit('vital-update', payload);
+            _io!.to(`patient:${patientIdStr}`).emit('vital-update', payload);
 
             // Emit critical alert if overallStatus is critical (debounced)
             if (vital.overallStatus === 'critical') {
@@ -119,7 +127,7 @@ export function initSocket(httpServer: HttpServer): SocketIOServer {
                       triggeredAt:  alert.ts.toISOString(),
                       acknowledged: false,
                     };
-                    io.to(`patient:${patientIdStr}`).emit('critical-alert', alertPayload);
+                    _io!.to(`patient:${patientIdStr}`).emit('critical-alert', alertPayload);
                     console.log(`[socket] critical alert emitted for patient ${patientIdStr}`);
                   }
                 } catch (alertErr) {
@@ -145,9 +153,9 @@ export function initSocket(httpServer: HttpServer): SocketIOServer {
   setTimeout(poll, 2_000);
 
   // Expose cleanup for graceful shutdown
-  (io as SocketIOServer & { stopPolling: () => void }).stopPolling = () => {
+  (_io as SocketIOServer & { stopPolling: () => void }).stopPolling = () => {
     pollActive = false;
   };
 
-  return io;
+  return _io;
 }
