@@ -1,5 +1,6 @@
 import { Server as HttpServer } from 'http';
 import { Server as SocketIOServer, Socket } from 'socket.io';
+import { randomUUID } from 'crypto';
 import { prisma } from './prisma';
 import { queryLatestVital } from './influx';
 import { getAllowedFrontendOrigins } from '../auth/frontendOrigins';
@@ -11,21 +12,29 @@ const THRESHOLD_RELOAD_MS = 5 * 60 * 1_000;
 const THRESHOLDS_KEY = 'alert_thresholds';
 
 interface AlertThresholds {
-  hrCritical:   number;
-  hrWarning:    number;
-  spo2Critical: number;
-  spo2Warning:  number;
-  tempCritical: number;
-  tempWarning:  number;
+  hrCritical:     number;  // upper critical (tachycardia)
+  hrWarning:      number;  // upper warning
+  hrLow:          number;  // lower critical (bradycardia)
+  hrLowWarning:   number;  // lower warning
+  spo2Critical:   number;  // lower critical (hypoxia)
+  spo2Warning:    number;  // lower warning
+  tempCritical:   number;  // upper critical (hyperthermia)
+  tempWarning:    number;  // upper warning
+  tempLow:        number;  // lower critical (hypothermia)
+  tempLowWarning: number;  // lower warning
 }
 
 const DEFAULT_THRESHOLDS: AlertThresholds = {
-  hrCritical:   120,
-  hrWarning:    100,
-  spo2Critical: 90,
-  spo2Warning:  94,
-  tempCritical: 39.0,
-  tempWarning:  38.0,
+  hrCritical:     120,
+  hrWarning:      100,
+  hrLow:          40,
+  hrLowWarning:   50,
+  spo2Critical:   90,
+  spo2Warning:    94,
+  tempCritical:   39.0,
+  tempWarning:    38.0,
+  tempLow:        35.0,
+  tempLowWarning: 36.0,
 };
 
 let cachedThresholds: AlertThresholds = { ...DEFAULT_THRESHOLDS };
@@ -50,17 +59,47 @@ function computeAlertSeverity(
   temp: number | null,
   t: AlertThresholds,
 ): 'critical' | 'warning' | 'normal' {
-  const hrCrit  = pulse !== null && pulse  > t.hrCritical;
-  const spo2Crit = spo2 !== null && spo2   < t.spo2Critical;
-  const tempCrit = temp !== null && temp   > t.tempCritical;
-  if (hrCrit || spo2Crit || tempCrit) return 'critical';
+  const hrHighCrit  = pulse !== null && pulse > t.hrCritical;
+  const hrLowCrit   = pulse !== null && pulse < t.hrLow;
+  const spo2Crit    = spo2  !== null && spo2  < t.spo2Critical;
+  const tempHighCrit = temp !== null && temp  > t.tempCritical;
+  const tempLowCrit  = temp !== null && temp  < t.tempLow;
+  if (hrHighCrit || hrLowCrit || spo2Crit || tempHighCrit || tempLowCrit) return 'critical';
 
-  const hrWarn   = pulse !== null && pulse  > t.hrWarning;
-  const spo2Warn = spo2  !== null && spo2   < t.spo2Warning;
-  const tempWarn = temp  !== null && temp   > t.tempWarning;
-  if (hrWarn || spo2Warn || tempWarn) return 'warning';
+  const hrHighWarn  = pulse !== null && pulse > t.hrWarning;
+  const hrLowWarn   = pulse !== null && pulse < t.hrLowWarning;
+  const spo2Warn    = spo2  !== null && spo2  < t.spo2Warning;
+  const tempHighWarn = temp !== null && temp  > t.tempWarning;
+  const tempLowWarn  = temp !== null && temp  < t.tempLowWarning;
+  if (hrHighWarn || hrLowWarn || spo2Warn || tempHighWarn || tempLowWarn) return 'warning';
 
   return 'normal';
+}
+
+/** Build a human-readable alert reason string. */
+function buildAlertReason(
+  pulse: number,
+  spo2: number,
+  temp: number,
+  severity: 'critical' | 'warning',
+  t: AlertThresholds,
+  overallStatus?: string | null,
+): string {
+  const parts: string[] = [];
+  if (pulse > t.hrCritical || pulse < t.hrLow || pulse > t.hrWarning || pulse < t.hrLowWarning) {
+    parts.push(`HR ${pulse} bpm`);
+  }
+  if (spo2 < t.spo2Critical || spo2 < t.spo2Warning) {
+    parts.push(`SpO₂ ${spo2}%`);
+  }
+  if (temp > t.tempCritical || temp < t.tempLow || temp > t.tempWarning || temp < t.tempLowWarning) {
+    parts.push(`Temp ${temp}°C`);
+  }
+  if (parts.length === 0 && overallStatus) {
+    parts.push(`Status: ${overallStatus}`);
+  }
+  const label = severity === 'critical' ? 'Critical' : 'Warning';
+  return `${label} vitals detected${parts.length ? ': ' + parts.join(', ') : ''}.`;
 }
 
 let _io: SocketIOServer | null = null;
@@ -103,6 +142,13 @@ export function initSocket(httpServer: HttpServer): SocketIOServer {
 
     socket.on('unsubscribe:doctor', (doctorId: string) => {
       socket.leave(`doctor:${doctorId}`);
+    });
+
+    // Doctor acknowledges a real-time threshold alert — broadcast to patient room so patient banner also hides
+    socket.on('acknowledge:alert', ({ alertId, patientId }: { alertId: string; patientId: string }) => {
+      if (typeof alertId === 'string' && typeof patientId === 'string') {
+        _io!.to(`patient:${patientId}`).emit('alert-acknowledged', { id: alertId });
+      }
     });
 
     socket.on('disconnect', () => {
@@ -184,70 +230,70 @@ export function initSocket(httpServer: HttpServer): SocketIOServer {
               // Non-fatal: prediction query failure must not crash the vital poll
             }
 
-            // Emit critical alert if vitals breach admin-configured thresholds
-            // OR if the InfluxDB-computed overallStatus is already 'critical' (debounced)
-            const alertSeverity = computeAlertSeverity(
+            // Emit threshold alert if vitals breach admin-configured bounds OR if
+            // the InfluxDB-computed overallStatus is warning/critical. Alerts are
+            // real-time only — NOT stored in the database (ML model handles DB alerts).
+            const thresholdSeverity = computeAlertSeverity(
               payload.pulse_rate,
               payload.spo2,
               payload.temperature,
               cachedThresholds,
             );
-            if (alertSeverity === 'critical' || vital.overallStatus === 'critical') {
+            // Combine with InfluxDB's own overallStatus
+            const effectiveSeverity: 'critical' | 'warning' | 'normal' =
+              thresholdSeverity === 'critical' || vital.overallStatus === 'critical'
+                ? 'critical'
+                : thresholdSeverity === 'warning' || vital.overallStatus === 'warning'
+                  ? 'warning'
+                  : 'normal';
+
+            if (effectiveSeverity !== 'normal') {
+              // Separate debounce keys per patient × severity so a warning → critical
+              // escalation can still fire even if warning was recently emitted.
+              const debounceKey = `${patientIdStr}:${effectiveSeverity}`;
               const now = Date.now();
-              const lastEmit = lastAlertEmit[patientIdStr] ?? 0;
+              const lastEmit = lastAlertEmit[debounceKey] ?? 0;
               if (now - lastEmit > ALERT_DEBOUNCE_MS) {
-                lastAlertEmit[patientIdStr] = now;
+                lastAlertEmit[debounceKey] = now;
                 try {
-                  // Look up the device's first active assignment to get the device row
-                  const device = await prisma.device.findUnique({ where: { deviceId: vital.deviceId } });
-                  if (device) {
-                    const alert = await prisma.alert.create({
-                      data: {
-                        deviceId:    device.deviceId,
-                        patientId:   BigInt(patientIdStr),
-                        ts:          new Date(),
-                        pulse:       Math.round(payload.pulse_rate),
-                        bloodOxygen: payload.spo2,
-                        temperature: payload.temperature,
-                        isFalling:   payload.isFalling ?? false,
-                        isMoving:    payload.isMoving  ?? false,
-                        hrStatus:    (payload.hrStatus   as 'normal'|'warning'|'critical'|null) ?? null,
-                        spo2Status:  (payload.spo2Status as 'normal'|'warning'|'critical'|null) ?? null,
-                        tempStatus:  (payload.tempStatus as 'normal'|'warning'|'critical'|null) ?? null,
-                        reason:      `Overall vitals critical: HR ${payload.pulse_rate}, SpO2 ${payload.spo2}, Temp ${payload.temperature}`,
-                      },
+                  const reason = buildAlertReason(
+                    payload.pulse_rate,
+                    payload.spo2,
+                    payload.temperature,
+                    effectiveSeverity,
+                    cachedThresholds,
+                    vital.overallStatus,
+                  );
+                  const alertPayload = {
+                    id:           randomUUID(),
+                    patientId:    patientIdStr,
+                    deviceId:     vital.deviceId,
+                    alertType:    effectiveSeverity,
+                    severity:     effectiveSeverity,
+                    message:      reason,
+                    triggeredAt:  new Date().toISOString(),
+                    acknowledged: false,
+                  };
+
+                  // Emit to the patient's room
+                  _io!.to(`patient:${patientIdStr}`).emit('critical-alert', alertPayload);
+
+                  // Also emit to the assigned doctor's room
+                  try {
+                    const careEntry = await prisma.careTeam.findFirst({
+                      where: { patientId: BigInt(patientIdStr) },
+                      select: { doctorId: true },
                     });
-                    const alertPayload = {
-                      id:           alert.id.toString(),
-                      patientId:    patientIdStr,
-                      deviceId:     vital.deviceId,
-                      alertType:    'critical',
-                      severity:     'critical',
-                      message:      alert.reason,
-                      triggeredAt:  alert.ts.toISOString(),
-                      acknowledged: false,
-                    };
-                    // Emit to the patient's room
-                    _io!.to(`patient:${patientIdStr}`).emit('critical-alert', alertPayload);
-
-                    // Also emit to the assigned doctor's room so they receive it
-                    // even if they're not currently on the patient detail page
-                    try {
-                      const careEntry = await prisma.careTeam.findFirst({
-                        where: { patientId: BigInt(patientIdStr) },
-                        select: { doctorId: true },
-                      });
-                      if (careEntry) {
-                        _io!.to(`doctor:${careEntry.doctorId.toString()}`).emit('critical-alert', alertPayload);
-                      }
-                    } catch {
-                      // Non-fatal — patient room delivery already succeeded
+                    if (careEntry) {
+                      _io!.to(`doctor:${careEntry.doctorId.toString()}`).emit('critical-alert', alertPayload);
                     }
-
-                    console.log(`[socket] critical alert emitted for patient ${patientIdStr}`);
+                  } catch {
+                    // Non-fatal — patient room delivery already succeeded
                   }
+
+                  console.log(`[socket] ${effectiveSeverity} alert emitted for patient ${patientIdStr}`);
                 } catch (alertErr) {
-                  console.error('[socket] failed to create critical alert:', alertErr);
+                  console.error('[socket] failed to emit threshold alert:', alertErr);
                 }
               }
             }
