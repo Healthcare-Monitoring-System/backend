@@ -92,15 +92,18 @@ export async function queryLatestVital(deviceId: string): Promise<VitalPoint | n
  * @param deviceId  InfluxDB tag value
  * @param start     Flux duration or RFC3339 string, e.g. "-1h" or "2024-01-01T00:00:00Z"
  * @param limit     Max rows to return (default 300)
+ * @param stop      Optional RFC3339 end timestamp, e.g. "2024-01-08T23:59:59Z"
  */
 export async function queryVitalHistory(
   deviceId: string,
   start = '-1h',
   limit = 300,
+  stop?: string,
 ): Promise<VitalPoint[]> {
+  const rangeArgs = stop ? `start: ${start}, stop: ${stop}` : `start: ${start}`;
   const flux = `
     from(bucket: "${INFLUX_BUCKET}")
-      |> range(start: ${start})
+      |> range(${rangeArgs})
       |> filter(fn: (r) => r._measurement == "${MEASUREMENT}" and r.device_id == "${deviceId.replace(/"/g, '')}")
       |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
       |> sort(columns: ["_time"], desc: false)
