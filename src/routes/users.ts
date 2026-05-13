@@ -174,7 +174,6 @@ router.delete('/:userId', async (req: Request, res: Response, next: NextFunction
   try {
     const userId = BigInt(req.params.userId);
 
-    // Cascade deletes depend on DB constraints. Here we do a simple deleteMany on related tables first.
     const user = await prisma.user.findUnique({ where: { id: userId } });
     if (!user) {
       const err: AppError = new Error('User not found');
@@ -182,7 +181,19 @@ router.delete('/:userId', async (req: Request, res: Response, next: NextFunction
       throw err;
     }
 
-    await prisma.user.delete({ where: { id: userId } });
+    await prisma.$transaction(async (tx) => {
+      // doctor FK is ON DELETE CASCADE — handled automatically.
+      // patient FK is ON DELETE SET NULL — must delete patient row explicitly first.
+      if (user.role === 'patient') {
+        await tx.patient.deleteMany({ where: { userId } });
+      }
+      // For doctors the cascade handles it, but delete explicitly for safety.
+      if (user.role === 'doctor') {
+        await tx.doctor.deleteMany({ where: { userId } });
+      }
+      await tx.user.delete({ where: { id: userId } });
+    });
+
     res.json({ ok: true });
   } catch (err) {
     next(err);
