@@ -1,13 +1,13 @@
 /**
  * Authentication and authorization middleware.
  * Handles session validation, role checking, and token refresh.
+ * Supports BOTH Cookie-based sessions (Web) and JWT Bearer tokens (Mobile).
  */
 
 import { CookieOptions, Request, Response, NextFunction } from 'express';
 import { SessionStore, SessionData } from './sessionStore';
-
-// user and sessionId are declared in src/middleware/auth.ts which is the active auth layer.
-// This file (OIDC/Keycloak flow) casts request assignments to avoid type conflicts.
+// Import your existing JWT utilities to verify the mobile tokens
+import { verifyToken, extractClaims, getPrimaryRole } from './jwt'; 
 
 const SESSION_COOKIE_NAME = 'session_id';
 
@@ -22,37 +22,76 @@ export function createAuthenticationMiddleware(sessionStore: SessionStore) {
   return async (req: Request, res: Response, next: NextFunction) => {
     try {
       const sessionId = req.cookies[SESSION_COOKIE_NAME];
+      const authHeader = req.headers.authorization;
 
-      if (!sessionId) {
-        return res.status(401).json({
-          success: false,
-          message: 'Unauthorized: No session',
-        });
+      // ----------------------------------------------------------------------
+      // 1. Try Cookie Session (React Web App)
+      // ----------------------------------------------------------------------
+      if (sessionId) {
+        const session = await sessionStore.getSession(sessionId);
+        if (session) {
+          (req as any).user = session;
+          (req as any).sessionId = sessionId;
+          return next();
+        } else {
+          // Clear invalid cookie
+          res.clearCookie(SESSION_COOKIE_NAME, {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === 'production',
+            sameSite: 'strict',
+            domain: cookieDomain(),
+            path: '/',
+          });
+          return res.status(401).json({
+            success: false,
+            message: 'Unauthorized: Session expired or invalid',
+          });
+        }
       }
 
-      const session = await sessionStore.getSession(sessionId);
-      if (!session) {
-        // Clear invalid cookie
-        res.clearCookie(SESSION_COOKIE_NAME, {
-          httpOnly: true,
-          secure: process.env.NODE_ENV === 'production',
-          sameSite: 'strict',
-          domain: cookieDomain(),
-          path: '/',
-        });
-        return res.status(401).json({
-          success: false,
-          message: 'Unauthorized: Session expired or invalid',
-        });
+      // ----------------------------------------------------------------------
+      // 2. Try JWT Bearer Token (Flutter Mobile App)
+      // ----------------------------------------------------------------------
+      if (authHeader && authHeader.startsWith('Bearer ')) {
+        const token = authHeader.split(' ')[1];
+        try {
+          // Verify token against Keycloak JWKS and extract claims
+          const decodedToken = await verifyToken(token);
+          const claims = extractClaims(decodedToken);
+          
+          // Construct an ephemeral SessionData object from the token claims
+          // so downstream routes that rely on `req.user` don't break.
+          const mobileSession: Partial<SessionData> = {
+            sub: claims.sub,
+            role: getPrimaryRole(claims.roles),
+            roles: claims.roles,
+            preferred_username: claims.preferred_username,
+            name: claims.name,
+            given_name: claims.given_name,
+            family_name: claims.family_name,
+            email: claims.email,
+            access_token: token,
+            id_token: token, // Fallback for mobile
+          };
+
+          (req as any).user = mobileSession;
+          return next();
+        } catch (tokenError) {
+          return res.status(401).json({
+            success: false,
+            message: 'Unauthorized: Invalid or expired token',
+          });
+        }
       }
 
-      // Attach user info to request
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (req as any).user = session;
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (req as any).sessionId = sessionId;
+      // ----------------------------------------------------------------------
+      // 3. No Cookie and No Token found
+      // ----------------------------------------------------------------------
+      return res.status(401).json({
+        success: false,
+        message: 'Unauthorized: No session or token provided',
+      });
 
-      next();
     } catch (error) {
       console.error('Auth middleware error:', error);
       res.status(500).json({
@@ -73,44 +112,72 @@ export function createRoleAuthorizationMiddleware(
   return async (req: Request, res: Response, next: NextFunction) => {
     try {
       const sessionId = req.cookies[SESSION_COOKIE_NAME];
+      const authHeader = req.headers.authorization;
+      
+      let currentUser: Partial<SessionData> | null = null;
 
-      if (!sessionId) {
+      // 1. Resolve user from Cookie
+      if (sessionId) {
+        const session = await sessionStore.getSession(sessionId);
+        if (session) {
+          currentUser = session;
+          (req as any).sessionId = sessionId;
+        } else {
+          res.clearCookie(SESSION_COOKIE_NAME, {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === 'production',
+            sameSite: 'strict',
+            domain: cookieDomain(),
+            path: '/',
+          });
+          return res.status(401).json({
+            success: false,
+            message: 'Unauthorized: Session expired or invalid',
+          });
+        }
+      } 
+      // 2. Resolve user from Bearer Token
+      else if (authHeader && authHeader.startsWith('Bearer ')) {
+        const token = authHeader.split(' ')[1];
+        try {
+          const decodedToken = await verifyToken(token);
+          const claims = extractClaims(decodedToken);
+          currentUser = {
+            sub: claims.sub,
+            role: getPrimaryRole(claims.roles),
+            roles: claims.roles,
+            preferred_username: claims.preferred_username,
+            name: claims.name,
+            email: claims.email,
+          };
+        } catch (tokenError) {
+          return res.status(401).json({
+            success: false,
+            message: 'Unauthorized: Invalid or expired token',
+          });
+        }
+      }
+
+      // If neither worked, reject
+      if (!currentUser) {
         return res.status(401).json({
           success: false,
-          message: 'Unauthorized: No session',
+          message: 'Unauthorized: No session or token provided',
         });
       }
 
-      const session = await sessionStore.getSession(sessionId);
-      if (!session) {
-        res.clearCookie(SESSION_COOKIE_NAME, {
-          httpOnly: true,
-          secure: process.env.NODE_ENV === 'production',
-          sameSite: 'strict',
-          domain: cookieDomain(),
-          path: '/',
-        });
-        return res.status(401).json({
-          success: false,
-          message: 'Unauthorized: Session expired or invalid',
-        });
-      }
-
-      // Check if user has one of the required roles
-      if (!requiredRoles.includes(session.role)) {
+      // 3. Verify roles
+      if (!currentUser.role || !requiredRoles.includes(currentUser.role)) {
         return res.status(403).json({
           success: false,
           message: `Forbidden: Required roles: ${requiredRoles.join(', ')}`,
         });
       }
 
-      // Attach user info to request
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (req as any).user = session;
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (req as any).sessionId = sessionId;
-
+      // Attach user to request
+      (req as any).user = currentUser;
       next();
+
     } catch (error) {
       console.error('Role authorization middleware error:', error);
       res.status(500).json({
