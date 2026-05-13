@@ -6,9 +6,25 @@ import { prisma } from '../lib/prisma';
 
 const router = Router();
 
+// Flux duration (e.g. -1h) or RFC3339 timestamp (e.g. 2024-01-01T00:00:00Z)
+const FLUX_DURATION_OR_RFC3339 = /^-?\d+[smhd]$|^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+
 const HistoryQuerySchema = z.object({
-  start: z.string().optional().default('-1h'),
-  limit: z.coerce.number().int().min(1).max(1000).optional().default(300),
+  start: z
+    .string()
+    .optional()
+    .default('-1h')
+    .refine((s: string) => FLUX_DURATION_OR_RFC3339.test(s), {
+      message: 'start must be a Flux duration (e.g. -1h) or RFC3339 timestamp',
+    }),
+  stop: z
+    .string()
+    .optional()
+    .refine((s: string | undefined) => s === undefined || RFC3339.test(s), {
+      message: 'stop must be a RFC3339 timestamp',
+    }),
+  limit: z.coerce.number().int().min(1).max(5000).optional().default(300),
 });
 
 // ── GET /vitals/:deviceId/latest ──────────────────────────────────────────────
@@ -51,9 +67,9 @@ router.get('/:deviceId/latest', async (req: Request, res: Response, next: NextFu
 router.get('/:deviceId/history', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { deviceId } = req.params;
-    const { start, limit } = HistoryQuerySchema.parse(req.query);
+    const { start, stop, limit } = HistoryQuerySchema.parse(req.query);
 
-    const vitals = await queryVitalHistory(deviceId, start, limit);
+    const vitals = await queryVitalHistory(deviceId, start, limit, stop);
     res.json(
       vitals.map((v) => ({
         deviceId,
@@ -81,7 +97,7 @@ router.get('/:deviceId/history', async (req: Request, res: Response, next: NextF
 router.get('/patient/:patientId/history', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { patientId } = req.params;
-    const { start, limit } = HistoryQuerySchema.parse(req.query);
+    const { start, stop, limit } = HistoryQuerySchema.parse(req.query);
 
     // Find the active device assignment
     const assignment = await prisma.patientDeviceAssignment.findFirst({
@@ -94,7 +110,7 @@ router.get('/patient/:patientId/history', async (req: Request, res: Response, ne
       return;
     }
 
-    const vitals = await queryVitalHistory(assignment.deviceId, start, limit);
+    const vitals = await queryVitalHistory(assignment.deviceId, start, limit, stop);
     res.json(
       vitals.map((v) => ({
         patientId,
