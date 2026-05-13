@@ -1,5 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { z } from 'zod';
+import { z, ZodError } from 'zod';
 import { queryLatestVital, queryVitalHistory } from '../lib/influx';
 import { AppError } from '../middleware/errorHandler';
 import { prisma } from '../lib/prisma';
@@ -9,6 +9,12 @@ const router = Router();
 // Flux duration (e.g. -1h) or RFC3339 timestamp (e.g. 2024-01-01T00:00:00Z)
 const FLUX_DURATION_OR_RFC3339 = /^-?\d+[smhd]$|^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+
+const PatientIdSchema = z.string().regex(/^\d+$/, 'patientId must be a numeric string');
+
+function formatZodErrors(err: ZodError) {
+  return { error: 'Validation failed', issues: err.errors.map((e: z.ZodIssue) => ({ path: e.path.join('.'), message: e.message })) };
+}
 
 const HistoryQuerySchema = z.object({
   start: z
@@ -97,6 +103,18 @@ router.get('/:deviceId/history', async (req: Request, res: Response, next: NextF
 router.get('/patient/:patientId/history', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { patientId } = req.params;
+
+    // Validate patientId format (numeric string)
+    try {
+      PatientIdSchema.parse(patientId);
+    } catch (err) {
+      if (err instanceof ZodError) {
+        res.status(400).json(formatZodErrors(err));
+        return;
+      }
+      throw err;
+    }
+
     const { start, stop, limit } = HistoryQuerySchema.parse(req.query);
 
     // Find the active device assignment
