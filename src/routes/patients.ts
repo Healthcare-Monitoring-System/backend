@@ -10,6 +10,7 @@ function formatPatient(p: PatientWithRelations) {
   const activeDevice = p.deviceAssignments.find((a) => !a.validTo);
   return {
     id:             p.id.toString(),
+    userId:         p.userId?.toString() ?? null,
     name:           user ? `${user.firstName} ${user.lastName}` : 'Unknown',
     firstName:      user?.firstName ?? '',
     lastName:       user?.lastName  ?? '',
