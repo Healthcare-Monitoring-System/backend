@@ -11,12 +11,6 @@ const router = Router();
 const FLUX_DURATION_OR_RFC3339 = /^-?\d+[smhd]$|^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 
-const PatientIdSchema = z.string().regex(/^\d+$/, 'patientId must be a numeric string');
-
-function formatZodErrors(err: ZodError) {
-  return { error: 'Validation failed', issues: err.errors.map((e: z.ZodIssue) => ({ path: e.path.join('.'), message: e.message })) };
-}
-
 const HistoryQuerySchema = z.object({
   start: z
     .string()
