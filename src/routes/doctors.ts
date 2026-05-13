@@ -8,6 +8,7 @@ function formatDoctor(d: DoctorWithRelations) {
   const user = d.user;
   return {
     id:               d.doctorId.toString(),
+    userId:           d.userId.toString(),
     name:             `${user.firstName} ${user.lastName}`,
     firstName:        user.firstName,
     lastName:         user.lastName,
