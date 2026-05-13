@@ -40,6 +40,9 @@ router.get('/metrics', async (req: Request, res: Response, next: NextFunction) =
       : null;
 
     const orgFilter = orgId ? { organizationId: orgId } : {};
+    const deviceFilter = orgId
+      ? { patientAssignments: { some: { patient: { organizationId: orgId }, validTo: null } } }
+      : {};
 
     const now = new Date();
     const sevenDaysAgo = new Date(now);
@@ -70,7 +73,7 @@ router.get('/metrics', async (req: Request, res: Response, next: NextFunction) =
       prisma.user.count({ where: orgId ? { organizationId: orgId } : {} }),
       prisma.doctor.count({ where: orgFilter }),
       prisma.patient.count({ where: orgFilter }),
-      prisma.device.count({ where: orgFilter }),
+      prisma.device.count({ where: deviceFilter }),
       // For org-scoped h_admin: count alerts for patients in their org
       orgId
         ? prisma.alert.count({
