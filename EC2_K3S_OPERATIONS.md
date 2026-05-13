@@ -206,7 +206,7 @@ EC2 127.0.0.1:18086 -> Kubernetes svc/d2-influxdb:8086
 Recommended developer tunnel from laptop:
 
 ```bash
-ssh -N -L 15432:127.0.0.1:15432 -L 18086:127.0.0.1:18086 ubuntu@52.77.254.88
+ssh -N -L 15432:127.0.0.1:15432 -L 18086:127.0.0.1:18086 ec2
 ```
 
 PostgreSQL settings for DBeaver/TablePlus/pgAdmin:
